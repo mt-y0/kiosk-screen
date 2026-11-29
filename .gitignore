@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.eggs/
+*.egg-info/
+
+# Generated frames and videos
+frames/
+output/*
+!output/.gitkeep

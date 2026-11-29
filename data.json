@@ -1,0 +1,39 @@
+{
+  "output": {
+    "file": "output/kiosk-loop.mp4",
+    "width": 3840,
+    "height": 2160,
+    "fps": 30,
+    "codec": "libx264",
+    "crf": 18,
+    "frame_format": "jpg",
+    "quality": 95
+  },
+  "defaults": {
+    "brand": "KIOSK"
+  },
+  "scenes": [
+    {
+      "name": "welcome",
+      "duration": 4.0,
+      "data": {
+        "eyebrow": "WELCOME",
+        "title": "Hello from the kiosk",
+        "body": "Edit layout/index.html, layout/style.css and layout/script.js to change this look.\nPut your own files in ./media and reference them here.",
+        "media": "media/hero.svg",
+        "accent": "#7c5cff"
+      }
+    },
+    {
+      "name": "info",
+      "duration": 4.0,
+      "data": {
+        "eyebrow": "NEXT UP",
+        "title": "Your content here",
+        "body": "Add more scenes in data.json. Each scene has its own duration and data object.",
+        "media": "",
+        "accent": "#37d6a0"
+      }
+    }
+  ]
+}
