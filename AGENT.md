@@ -14,7 +14,7 @@ A university **Electronics & Communications Engineering department** digital-sig
 - main media area: one video **or a playlist of videos and still images**, each with its own dwell,
   playing inside a 16:9 window, with optional crossfades at every boundary and a duration derived from
   the number of playlist cycles; configurable empty-state message when there is no media
-- optional background-music playlist (named tracks, per-track dwell, short title card in a corner) that is only used when the centre media has no video; any video's own audio wins
+- optional background-music playlist (named tracks, per-track dwell, short title card in a corner) that pauses during video slots and resumes from the same music-clock offset on the next image; a clip's own audio wins while it plays
 - announcements (colour-coded by level; paged)
 - Arabic + English scientific quotes (مقولات العلماء) — rotating
 - footer (website / note / email / phone)
@@ -55,7 +55,7 @@ data.json ──► generator.py ──► Jinja2 renders MOCKUP.html ──► 
    unique PNGs are hardlinked into a numbered frame sequence (one file per video frame)
                                    │
    ffmpeg:  black canvas + xfade media playlist (scaled into the hole, looped)
-            + PNG overlay + video audio OR cycling music tracks
+            + PNG overlay + video audio during clips, paused/resumed music on images
                                    ▼
                        output/kiosk_2k.mp4   output/kiosk_4k.mp4
 ```
@@ -87,7 +87,7 @@ Missing keys fall back to defaults inside `generator.py` (`DEFAULTS`). Media pat
 | `branding` | `university_name`, `college_name`, `department_name`, `department_name_ar`, `university_logo`, `college_logo`, `department_logo` |
 | `date` | `mode` (`auto` = date when generating, or `fixed`), `weekday_format`, `date_format` (strftime), `weekday`, `text` (used when fixed) |
 | `main_video` | **either** legacy `path` **or** `items[]`; shared `badge`, `category`, `title`, `description`, `dwell`, `fit` (`cover`/`contain`), `audio` (bool, default `true` for video; set `false` to mute), `fade` (crossfade seconds, default `0`), `transition` (xfade effect name, default `fade`), `cycles` (playlist repeats; `0` = use `duration_seconds`); empty state `empty_badge`, `empty_text`, `empty_description`. Each item: `{type: video\|image, path, dwell, badge?, category?, title?, description?, fit?, audio?}` — omitted caption/fit/audio keys inherit from the top level. |
-| `music` | `items[]` → `{path, title?, dwell?}` (`dwell` defaults to probed file duration), `title_duration` (seconds, default `2`), `title_position` (`top-left`/`top-right`/`bottom-left`/`bottom-right`), `show_title` (bool), `title_label` (default `NOW PLAYING`). Legacy `path` + `title` also make one track. Ignored when any `main_video` item is a video. |
+| `music` | `items[]` → `{path, title?, dwell?}` (`dwell` defaults to probed file duration), `title_duration` (seconds, default `2`), `title_position` (`top-left`/`top-right`/`bottom-left`/`bottom-right`), `show_title` (bool), `title_label` (default `NOW PLAYING`). Legacy `path` + `title` also make one track. Active alongside video: it pauses for video slots and resumes on image slots. |
 | `timetable` | `title`, `subtitle`, carousel keys, `stages[]` → `{label, rows[]}`; rows → `{subject, room, start, end}` (max 4 rows) |
 | `staff` | `title`, carousel keys, `members[]` → `{name, title, bio, photo, initials, tags[]}` (no photo → initials avatar) |
 | `announcements` | `title`, `subtitle`, `per_page`, carousel keys (per **page**), `entries[]` → `{level, tag, category, date, title, text}`; level: `urgent`, `change`, `deadline`, `event`, `notice`; `empty_text` shown when `entries` is empty |
@@ -117,17 +117,22 @@ are set).
 
 The cycle track is repeated (via per-cycle filter graphs, not an in-memory `loop` filter) to cover the
 full duration, then placed under the transparent PNG overlay. `--still` trims at `t % media_cycle`.
-Audio mirrors the same boundaries with `afade` + `adelay` + `amix` (or plain `concat` when no fade);
-silence is used for image items, and audio is skipped for stills. Real video audio sources are split with
-`asplit` before the per-repeat filter chains so a pad is never consumed twice; videos without an audio stream
-are warned and get silence instead.
+Audio mirrors the same boundaries with `afade` + `adelay` + `amix` (or plain `concat` when no fade).
+Real video audio sources are split with `asplit` before the per-repeat filter chains so a pad is never
+consumed twice; videos without an audio stream, or with `audio: false`, get silence instead.
 
 **Music.** `normalize_music()` validates `music.items[]` (paths relative to `data.json`); `finalize_music()`
 probes each file's duration when `dwell` is omitted, snaps to whole frames, validates the corner, clamps the
-title duration, and sets `d["music"]["active"]`. It disables music if any main-media item is a video. When
-active, `encode()` opens the tracks with `-stream_loop -1`, splits them across cycle repeats, trims each
-to its dwell and concatenates into `[a]`; `-t n_frames/fps` bounds the AAC stream. `--check` reports the
-music cycle and warns when it does not divide the loop duration.
+title duration, and sets `d["music"]["active"]`. Music stays active even when a video exists. It records
+`media_slots[]`, `music_offsets[]` (the music-clock position at each slot), `music_span` (non-video seconds
+per media cycle) and `fade` for both the encoder and the JS title card. The clock advances only over image
+slots: video slots borrow the clip's audio (or silence) and leave the offset untouched, so the next image
+resumes from the same point. `encode()` opens the tracks with `-stream_loop -1`, concatenates repeated music
+cycles into `[music_full]`, splits it across the image segments, and trims each segment from its inherited
+offset. With no video, the original continuous-music branch is used. `-t n_frames/fps` bounds the AAC
+stream. `--check` reports the music cycle and, for mixed playlists, checks `music_span` (not total duration)
+against it. `MOCKUP.html` uses the same slot data so the title appears only while music is audible and
+follows the paused clock.
 
 ## 6. MOCKUP.html conventions
 
@@ -191,8 +196,9 @@ Browser: Playwright's Chromium is used first; if it isn't installed the generato
 - *Arabic looks wrong / boxes*: install an Arabic font (Noto Naskh Arabic, Amiri) on the machine that renders, or add `@font-face` in MOCKUP.html.
 - *Media missing in output*: check `main_video.path` / `main_video.items[].path` and each item's `type`; bad items are
   warned and skipped, and if none remain the `empty_text` state is used.
-- *Music missing from output*: check that no `main_video` item is a video; any video disables music by design.
-  Also check `music.items[].path` and that the music cycle divides the loop duration.
+- *Music missing from output*: check `music.items[].path` and that at least one media slot is an image. Music
+  is silent by design during video slots, then resumes; also check that the music cycle divides the loop
+  duration (images only) or the image-only time per media cycle (mixed playlists).
 - *Wrong "no announcements / no quotes / no media" wording*: edit the matching `empty_text` in `data.json`.
 - *USB player won't play 4K*: use `"codec":"h264"`, `fps` 30; some players only accept 4K@30 H.264/H.265. Try `2k`.
 - *Seam jumps*: fix `duration_seconds` per section 7, or set `main_video.cycles` and retime other carousels to the printed LCM.
@@ -216,10 +222,13 @@ Browser: Playwright's Chromium is used first; if it isn't installed the generato
        `main_video.cycles` / `--cycles` playlist-driven duration. Tested with a 4s video + 10s image,
        0.5s fade, 2 cycles = 28s: 5 fps smoke render and full 60 fps 2K render (1680 frames,
        2560×1440), with fade ramps verified at 4s, 14s and the 28s loop seam.
-- [x] Background music playlist: named tracks with probed/overridable dwells, cycling title card in any
-       corner, and video-audio priority. Tested with two 440/660 Hz WAVs (4s + 5s) in an image-only 18s loop:
-       full 2K/60 fps render, AAC audio stream present, tone switched at 4s/9s and repeated, title card
-       on/off at t=0/2/4/6/9 and verified in the encoded pixels.
-       Video priority tested with an 880 Hz video + image and the same music config: output had 880 Hz during
-       video slots, silence during image slots, and `--check` reported `music disabled`.
+- [x] Background music playlist: named tracks with probed/overridable dwells and a cycling title card in
+       any corner. Tested with two 440/660 Hz WAVs (4s + 5s) in an image-only 18s loop: full 2K/60 fps
+       render, AAC audio stream present, tone switched at 4s/9s and repeated, title card on/off at
+       t=0/2/4/6/9 and verified in the encoded pixels.
+- [x] Music pauses for video slots and resumes from the same clock offset. Tested with an 880 Hz video,
+       a 440 Hz image and a 660 Hz image (4s + 4s + 5s, 2 cycles = 26s): audio measured 880/440/660 Hz in
+       both cycles, title hidden for t=0-4 and t=13-17, `--check` reported the 9s image-only music span,
+       the 0.5s-fade mixed graph rendered successfully, and a muted video slot stayed silent while the
+       image slots still played 440/660 Hz music.
 - [ ] Optional idea: caption timeline within one video.

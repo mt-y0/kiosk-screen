@@ -6,7 +6,7 @@ Put your media here and point to it from data.json (paths are relative to data.j
   staff1.jpg ...   lecturer photos (portrait, about 3:4)
   intro.mp4        first clip for the main media playlist
   campus.jpg       still image for the main media playlist
-  morning.mp3      background music track (only used when the main media has no video)
+  morning.mp3      background music track (pauses during video slots, resumes on images)
   campus.mp3       second background music track
 
 The centre window can show one file ("main_video": {"path": "media/intro.mp4"}) or a playlist:
@@ -42,5 +42,7 @@ Music tracks are listed separately and cycle through their own slots:
   }
 
 Leave out `dwell` to use the file's own duration. The title appears at the start of each track for
-`title_duration` seconds in the chosen corner (`top-left`, `top-right`, `bottom-left`, `bottom-right`).
-Music is ignored whenever the main media playlist contains a video — the video's own sound is used.
+`title_duration` seconds in the chosen corner (`top-left`, `top-right`, `bottom-left`, `bottom-right`),
+only while music is audible. During a video slot the clip's own audio is used and the music clock pauses;
+the next image resumes from the same point. Set `"audio": false` on a video if you want its slot silent —
+music still stays paused for that slot.

@@ -475,17 +475,33 @@
     });
   }
 
-  /* Music title card. Same dwell list the encoder uses for the audio tracks; hidden
+  /* Music title card. Video slots pause the music clock, so the title only appears
+     while an image slot is playing and follows the paused music position. Hidden
      frames share one signature so dedupe does not freeze a visible title. */
   function musicState(t){
     var dwells = music.dwells || [], n = dwells.length;
     if(!music.active || !music.show_title || !n) return {i:-1,on:false};
-    var cycle = 0;
-    for(var k=0;k<n;k++) cycle += dwells[k];
-    if(cycle <= 0) return {i:-1,on:false};
-    var tt = (((t % cycle) + cycle) % cycle), i = 0, acc = 0;
-    while(i < n-1 && tt >= acc + dwells[i] - 1e-7){ acc += dwells[i]; i++; }
-    var on = (tt - acc) < (music.title_duration || 0) - 1e-9;
+    var mcycle = 0;
+    for(var k=0;k<n;k++) mcycle += dwells[k];
+    if(mcycle <= 0) return {i:-1,on:false};
+    var slots = music.media_slots || [], offsets = music.music_offsets || [], tt = 0;
+    if(slots.length && offsets.length === slots.length){
+      var cycle = 0;
+      for(var s=0;s<slots.length;s++) cycle += slots[s].dwell;
+      if(cycle <= 0) return {i:-1,on:false};
+      var lt = (((t % cycle) + cycle) % cycle), si = 0, acc = 0;
+      while(si < slots.length-1 && lt >= acc + slots[si].dwell - 1e-7){
+        acc += slots[si].dwell; si++;
+      }
+      if(slots[si].video) return {i:-1,on:false};
+      var local = Math.max(0, Math.min(slots[si].dwell, lt - acc));
+      tt = offsets[si] + local;
+    } else {
+      tt = (((t % mcycle) + mcycle) % mcycle);
+    }
+    var mt = (((tt % mcycle) + mcycle) % mcycle), i = 0, macc = 0;
+    while(i < n-1 && mt >= macc + dwells[i] - 1e-7){ macc += dwells[i]; i++; }
+    var on = (mt - macc) < (music.title_duration || 0) - 1e-9;
     return on ? {i:i,on:true} : {i:-1,on:false};
   }
 
