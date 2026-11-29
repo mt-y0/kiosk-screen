@@ -96,11 +96,14 @@
   .screen{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px}
   .video-slot{position:absolute;inset:0;border-radius:12px;overflow:hidden;
     box-shadow:0 0 0 14px var(--panel)}               /* hides the video's square corners */
-  .video-slot video{width:100%;height:100%;object-fit:cover;display:block}   /* preview mode only */
+  .video-slot .mmedia{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none} /* preview mode only */
   .video-slot.placeholder{background:radial-gradient(700px 400px at 30% 20%,#244a86,transparent 65%),
     radial-gradient(600px 400px at 90% 100%,#0f6f7a,transparent 60%),#0b1830;display:grid;place-items:center}
   .play{width:104px;height:104px;border-radius:50%;background:rgba(255,255,255,.14);border:2px solid rgba(255,255,255,.55);display:grid;place-items:center}
   .play::after{content:"";border-left:32px solid #fff;border-top:20px solid transparent;border-bottom:20px solid transparent;margin-left:8px}
+  /* One transparent slide per media item (badge + caption); the video itself sits underneath. */
+  .voverlay{position:absolute;inset:0;pointer-events:none}
+  .voverlay > .slide{position:absolute;inset:0}
   .live{position:absolute;top:16px;left:16px;background:rgba(0,0,0,.45);padding:6px 12px;border-radius:999px;
     font-size:13px;letter-spacing:.12em;display:flex;align-items:center;gap:8px}
   .live i{width:9px;height:9px;border-radius:50%;background:var(--red)}
@@ -152,6 +155,13 @@
   .qau{display:flex;align-items:center;gap:12px;margin-top:12px;font-size:16px;font-weight:600}
   .qau i{width:34px;height:2px;background:var(--gold)}
   .qau span{color:var(--muted);font-weight:400;font-size:14px}
+
+  /* ---------- Empty states (all wording comes from data.json) ---------- */
+  .empty-state{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:14px;text-align:center;color:var(--muted);padding:20px}
+  .empty-state svg{width:40px;height:40px;stroke:var(--gold);fill:none;stroke-width:1.5;
+    stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+  .empty-state p{font-size:18px;line-height:1.55;max-width:92%}
 
   /* ---------- Footer ---------- */
   footer{display:flex;align-items:center;justify-content:space-between;padding:0 36px;font-size:14px;color:var(--muted);
@@ -243,6 +253,7 @@
           {{ quotes.title_ar }} <em>{{ quotes.subtitle }}</em>
         </div>
         <div class="qwrap stack" data-carousel="quotes">
+          {% if quotes.entries %}
           {% for q in quotes.entries %}
           <div class="qslide slide">
             {% if q.ar %}<div class="qar" dir="rtl">“{{ q.ar }}”</div>{% endif %}
@@ -250,6 +261,12 @@
             <div class="qau"><i></i>{{ q.author }}<span>{{ q.role }}</span></div>
           </div>
           {% endfor %}
+          {% else %}
+          <div class="empty-state slide">
+            <svg viewBox="0 0 24 24"><path d="M7 17h10M8 20h8M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/></svg>
+            <p>{{ quotes.empty_text }}</p>
+          </div>
+          {% endif %}
         </div>
       </section>
     </div>
@@ -258,16 +275,30 @@
     <div class="col">
       <section class="panel video">
         <div class="screen">
-          <!-- Keep this element transparent: ffmpeg places the real video exactly here. -->
-          <div class="video-slot{% if not main_video.url %} placeholder{% endif %}" data-video-slot>
-            {% if preview and main_video.url %}<video src="{{ main_video.url }}" autoplay muted loop playsinline></video>{% endif %}
-            {% if not main_video.url %}<div class="play"></div>{% endif %}
+          <!-- Keep this element transparent in render mode: ffmpeg places the media track here. -->
+          <div class="video-slot{% if not has_media %} placeholder{% endif %}" data-video-slot>
+            {% if preview %}
+            {% for item in media %}
+            {% if item.type == 'video' %}
+            <video class="mmedia" data-media-index="{{ loop.index0 }}" src="{{ item.url }}" muted playsinline loop preload="auto" style="object-fit:{{ item.fit }}"></video>
+            {% elif item.type == 'image' %}
+            <img class="mmedia" data-media-index="{{ loop.index0 }}" src="{{ item.url }}" alt="" style="object-fit:{{ item.fit }}">
+            {% endif %}
+            {% endfor %}
+            {% endif %}
+            {% if not has_media %}<div class="play"></div>{% endif %}
           </div>
-          <div class="live"><i></i> {{ main_video.badge }}</div>
-          <div class="vinfo">
-            <small>{{ main_video.category }}</small>
-            <h2>{{ main_video.title }}</h2>
-            <p>{{ main_video.description }}</p>
+          <div class="voverlay stack" data-carousel="media">
+            {% for item in media %}
+            <div class="vslide slide">
+              <div class="live"><i></i> {{ item.badge }}</div>
+              <div class="vinfo">
+                <small>{{ item.category }}</small>
+                <h2>{{ item.title }}</h2>
+                <p>{{ item.description }}</p>
+              </div>
+            </div>
+            {% endfor %}
           </div>
         </div>
       </section>
@@ -304,9 +335,10 @@
           {{ announcements.title }}
           {% if announcements.pages|length > 1 %}
           <div class="dots" data-carousel="ann" data-fx="dot">{% for pg in announcements.pages %}<i class="slide"></i>{% endfor %}</div>
-          {% else %}<em>{{ announcements.subtitle }}</em>{% endif %}
+          {% elif announcements.pages %}<em>{{ announcements.subtitle }}</em>{% endif %}
         </div>
         <div class="list stack" data-carousel="ann">
+          {% if announcements.pages %}
           {% for pg in announcements.pages %}
           <div class="page slide">
             {% for n in pg %}
@@ -318,6 +350,12 @@
             {% endfor %}
           </div>
           {% endfor %}
+          {% else %}
+          <div class="empty-state slide">
+            <svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>
+            <p>{{ announcements.empty_text }}</p>
+          </div>
+          {% endif %}
         </div>
       </section>
     </div>
@@ -369,13 +407,21 @@
   function state(g,t){
     var n = g.containers[0].slides.length, c = g.cfg;
     if(n<=1) return {i:0,n:n,inT:false,local:0,tr:0};
-    var tr = (c.effect==='none') ? 0 : Math.min(c.transition, c.dwell);
-    var cycle = n*c.dwell;
+    var dwells = (c.dwells && c.dwells.length===n) ? c.dwells : null;
+    var shortest = dwells ? Math.min.apply(null,dwells) : c.dwell;
+    var tr = (c.effect==='none') ? 0 : Math.min(c.transition, shortest);
+    var cycle = dwells ? dwells.reduce(function(a,b){return a+b;},0) : n*c.dwell;
     var tt = (((t - c.offset) % cycle) + cycle) % cycle;
     tt = Math.round(tt*1e6)/1e6;
-    var i = Math.floor(tt/c.dwell + 1e-7); if(i>=n) i=n-1;
-    var local = Math.max(0, tt - i*c.dwell);
-    return {i:i,n:n,local:local,tr:tr,inT:(local < tr - 1e-9)};
+    var i=0, acc=0;
+    if(dwells){
+      while(i<n-1 && tt >= acc+dwells[i]-1e-7){ acc += dwells[i]; i++; }
+    } else {
+      i = Math.floor(tt/c.dwell + 1e-7); if(i>=n) i=n-1;
+      acc = i*c.dwell;
+    }
+    var local = Math.max(0, tt - acc);
+    return {i:i,n:n,local:local,tr:tr,inT:(tr>0 && local < tr - 1e-9)};
   }
 
   function apply(g,t){
@@ -416,6 +462,27 @@
     }
   };
 
+  /* Preview only: show the media item that is live at time t. Render mode uses ffmpeg. */
+  function setupPreview(){
+    if(!CFG.preview || !groups.media) return;
+    var mediaNodes = [].slice.call(document.querySelectorAll('[data-video-slot] [data-media-index]'));
+    var lastMediaIndex = -1;
+    kiosk.onTime(function(t){
+      var idx = state(groups.media, t).i;
+      mediaNodes.forEach(function(nd,k){
+        var on = (k === idx);
+        nd.style.display = on ? 'block' : 'none';
+        if(nd.tagName === 'VIDEO'){
+          if(on){
+            if(lastMediaIndex !== k){ try{ nd.currentTime = 0; }catch(e){} }
+            if(nd.paused){ var pr = nd.play(); if(pr && pr.catch) pr.catch(function(){}); }
+          } else if(!nd.paused){ nd.pause(); }
+        }
+      });
+      lastMediaIndex = idx;
+    });
+  }
+
   function fit(){
     var s = Math.min(innerWidth/1920, innerHeight/1080), st = document.getElementById('stage');
     st.style.transform = 'scale('+s+')';
@@ -435,6 +502,7 @@
   }
 
   init();
+  setupPreview();
   punch();
   kiosk.setTime(0);
   if(CFG.preview){

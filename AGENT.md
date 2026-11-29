@@ -11,7 +11,8 @@ A university **Electronics & Communications Engineering department** digital-sig
 - header (university + department logos/names, static date — **no clock**, the video is fixed)
 - weekly timetable, 4 academic stages (tabs, max 4 rows each: subject, room, time)
 - faculty cards (photo, name, title, bio, tags) — rotating
-- main media area: a real department video playing inside a 16:9 window
+- main media area: one video **or a playlist of videos and still images**, each with its own dwell,
+  playing inside a 16:9 window; configurable empty-state message when there is no media
 - announcements (colour-coded by level; paged)
 - Arabic + English scientific quotes (مقولات العلماء) — rotating
 - footer (website / note / email / phone)
@@ -76,15 +77,30 @@ Missing keys fall back to defaults inside `generator.py` (`DEFAULTS`). Media pat
 | `output` | `dir`, `basename`, `fps`, `duration_seconds`, `resolutions` (`{"2k":[2560,1440],"4k":[3840,2160]}`), `codec` (`h264`/`h265`), `crf`, `preset`, `gpu` (default `true`; NVENC when available, else CPU fallback) |
 | `branding` | `university_name`, `college_name`, `department_name`, `department_name_ar`, `university_logo`, `college_logo`, `department_logo` |
 | `date` | `mode` (`auto` = date when generating, or `fixed`), `weekday_format`, `date_format` (strftime), `weekday`, `text` (used when fixed) |
-| `main_video` | `path`, `badge`, `category`, `title`, `description`, `fit` (`cover`/`contain`), `audio` (bool) |
+| `main_video` | **either** legacy `path` **or** `items[]`; shared `badge`, `category`, `title`, `description`, `dwell`, `fit` (`cover`/`contain`), `audio` (bool); empty state `empty_badge`, `empty_text`, `empty_description`. Each item: `{type: video\|image, path, dwell, badge?, category?, title?, description?, fit?, audio?}` — omitted caption/fit/audio keys inherit from the top level. |
 | `timetable` | `title`, `subtitle`, carousel keys, `stages[]` → `{label, rows[]}`; rows → `{subject, room, start, end}` (max 4 rows) |
 | `staff` | `title`, carousel keys, `members[]` → `{name, title, bio, photo, initials, tags[]}` (no photo → initials avatar) |
-| `announcements` | `title`, `subtitle`, `per_page`, carousel keys (per **page**), `entries[]` → `{level, tag, category, date, title, text}`; level: `urgent`, `change`, `deadline`, `event`, `notice` |
-| `quotes` | `title_ar`, `subtitle`, carousel keys, `entries[]` → `{ar, en, author, role}` |
+| `announcements` | `title`, `subtitle`, `per_page`, carousel keys (per **page**), `entries[]` → `{level, tag, category, date, title, text}`; level: `urgent`, `change`, `deadline`, `event`, `notice`; `empty_text` shown when `entries` is empty |
+| `quotes` | `title_ar`, `subtitle`, carousel keys, `entries[]` → `{ar, en, author, role}`, `empty_text` shown when `entries` is empty |
 | `footer` | `website`, `center_text`, `email`, `phone` |
 
 Carousel keys (timetable, staff, announcements, quotes): `dwell` (seconds per slide), `transition`
 (seconds), `effect` (`fade`, `slide`, `slide-up`, `zoom`, `none`), `offset` (seconds, staggers carousels).
+
+**Empty states.** `load_data()` → `normalize_media()` turns `main_video` into `d["media"]`, an ordered list of
+uniform items (`type` = `video` / `image` / `empty`). Missing files are warned and skipped. If nothing usable
+remains, one synthetic `empty` item is created from `main_video.empty_badge` / `empty_text` /
+`empty_description`. Announcements and quotes render their `.empty-state` slide directly from their
+`empty_text`; no wording is hardcoded in the template. `finalize_media()` snaps dwells to whole frames,
+computes `d["media_cycle"]`, and adds a `media` carousel with a `dwells[]` array so the JS engine can
+use per-item durations.
+
+**Media compositing.** `encode()` opens each item as an ffmpeg input (`-stream_loop -1` for videos,
+`-loop 1` for images), trims each to its `dwell`, scales/crops or pads it into `[data-video-slot]`,
+and `concat`s the segments into one track. The track is repeated enough times to cover the full
+duration, then placed under the transparent PNG overlay. `--still` trims the track at `t % media_cycle`
+so a still shows the item that is live at that time. Audio is built from video items and silence for
+image items; it is skipped for stills.
 
 ## 6. MOCKUP.html conventions
 
@@ -111,8 +127,8 @@ Carousel keys (timetable, staff, announcements, quotes): `dwell` (seconds per sl
 
 Each carousel has cycle length `count × dwell`. For a perfect loop `output.duration_seconds` must be a multiple of **every** cycle
 (offsets don't matter). `python3 generator.py --check` prints the cycles, the LCM, and warns otherwise.
-The main video is looped with ffmpeg; for a seamless seam its length should divide the duration (generator warns using ffprobe).
-Also `duration × fps` must be an integer.
+The media cycle is the **sum of all item dwells**; it must also divide the duration. Each video should fit its
+own slot a whole number of times (generator warns using ffprobe). Also `duration × fps` must be an integer.
 
 ## 8. Commands
 
@@ -139,7 +155,9 @@ Browser: Playwright's Chromium is used first; if it isn't installed the generato
 ## 9. Troubleshooting
 
 - *Arabic looks wrong / boxes*: install an Arabic font (Noto Naskh Arabic, Amiri) on the machine that renders, or add `@font-face` in MOCKUP.html.
-- *Video missing in output*: check `main_video.path`; generator warns about missing media and falls back to a placeholder.
+- *Media missing in output*: check `main_video.path` / `main_video.items[].path` and each item's `type`; bad items are
+  warned and skipped, and if none remain the `empty_text` state is used.
+- *Wrong "no announcements / no quotes / no media" wording*: edit the matching `empty_text` in `data.json`.
 - *USB player won't play 4K*: use `"codec":"h264"`, `fps` 30; some players only accept 4K@30 H.264/H.265. Try `2k`.
 - *Seam jumps*: fix `duration_seconds` per section 7.
 - *Slow*: raise `--workers`, use `"preset":"fast"`, or raise `crf` (higher number = smaller/faster).
@@ -153,4 +171,7 @@ Browser: Playwright's Chromium is used first; if it isn't installed the generato
 - Not yet tested: Windows/macOS, `--no-dedupe`, `codec: h265`, `main_video.audio: true`, real photos/logos.
 - [x] College logo supplied (`media/college.png`). Owner to supply: university + department logos, lecturer
        photos, real timetable/staff/announcements/quotes, main video, Arabic font if needed.
-- [ ] Optional ideas: background music, multiple main videos in sequence, caption timeline for the main video.
+- [x] Multiple main media items (videos + images) with per-item dwell and cycling; configurable empty states
+       for announcements, quotes and media. Tested with a 2-item playlist (4s video + 6s image, 10s cycle)
+       and with all three lists empty.
+- [ ] Optional ideas: background music, fades between media items, caption timeline within one video.

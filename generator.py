@@ -45,21 +45,28 @@ DEFAULTS = {
     },
     "date": {"mode": "auto", "weekday_format": "%A", "date_format": "%d %B %Y", "weekday": "", "text": ""},
     "main_video": {
-        "path": "", "badge": "NOW PLAYING", "category": "", "title": "", "description": "",
+        "path": "", "items": [], "dwell": None,
+        "badge": "NOW PLAYING", "category": "", "title": "", "description": "",
         "fit": "cover", "audio": False,
+        "empty_badge": "STANDBY", "empty_text": "No media available at the moment.",
+        "empty_description": "",
     },
     "timetable": {"title": "Weekly Timetable", "subtitle": "", "dwell": 8, "transition": 0.6,
                   "effect": "slide", "offset": 0, "stages": []},
     "staff": {"title": "Faculty Members", "dwell": 8, "transition": 0.8, "effect": "fade",
               "offset": 0, "members": []},
     "announcements": {"title": "Announcements", "subtitle": "", "per_page": 5, "dwell": 15,
-                      "transition": 0.6, "effect": "slide-up", "offset": 0, "entries": []},
+                      "transition": 0.6, "effect": "slide-up", "offset": 0, "entries": [],
+                      "empty_text": "There are no announcements at the moment. Please check back later."},
     "quotes": {"title_ar": "مقولات العلماء", "subtitle": "Scientific Wisdom", "dwell": 10,
-               "transition": 0.8, "effect": "fade", "offset": 0, "entries": []},
+               "transition": 0.8, "effect": "fade", "offset": 0, "entries": [],
+               "empty_text": "No quotes available at the moment."},
     "footer": {"website": "", "center_text": "", "email": "", "phone": ""},
 }
 
 TITLE_WORDS = {"dr", "prof", "professor", "mr", "mrs", "ms", "eng", "assoc", "asst", "assist"}
+VIDEO_SUFFIXES = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".ogv"}
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"}
 
 
 # ----------------------------------------------------------------------------- progress
@@ -124,13 +131,104 @@ def make_initials(name: str) -> str:
 
 def carousel_cfg(sec: dict, count: int) -> dict:
     return {
-        "dwell": float(sec.get("dwell", 8)),
+        "dwell": float(sec.get("dwell") or 8),
         "transition": float(sec.get("transition", 0.6)),
         "effect": str(sec.get("effect", "fade")),
         "offset": float(sec.get("offset", 0)),
         "ease": str(sec.get("ease", "inOut")),
         "count": count,
     }
+
+
+def normalize_media(mv: dict, base: Path, warnings: list) -> list:
+    """Turn main_video (legacy `path` or new `items[]`) into one ordered item list.
+
+    Every item gets the same shape so the template and ffmpeg only deal with one thing.
+    A `dwell` of None means "fill the whole loop" and is resolved once the duration is known.
+    """
+    raw = mv.get("items")
+    if not isinstance(raw, list):
+        raw = []
+    if not raw and mv.get("path"):
+        raw = [{"path": mv["path"]}]          # backward-compatible single media file
+
+    items = []
+    for index, entry in enumerate(raw, start=1):
+        if not isinstance(entry, dict):
+            warnings.append(f"main_video.items[{index - 1}] is not an object; skipped")
+            continue
+        name = str(entry.get("path") or "").strip()
+        if not name:
+            warnings.append(f"main_video.items[{index - 1}] has no path; skipped")
+            continue
+        path = resolve_path(base, name)
+        if not path.exists():
+            warnings.append(f"main media file not found: {path} (item skipped)")
+            continue
+        kind = str(entry.get("type") or "").strip().lower()
+        if kind not in ("video", "image"):
+            ext = path.suffix.lower()
+            kind = "video" if ext in VIDEO_SUFFIXES else ("image" if ext in IMAGE_SUFFIXES else "")
+        if not kind:
+            warnings.append(f"cannot tell if {name} is a video or an image; set its 'type'")
+            continue
+        fit = entry.get("fit", mv.get("fit", "cover"))
+        if fit not in ("cover", "contain"):
+            fit = "cover"
+        dwell = entry.get("dwell", mv.get("dwell"))
+        try:
+            dwell = None if dwell is None or dwell == "" else float(dwell)
+        except (TypeError, ValueError):
+            warnings.append(f"invalid dwell for {name}; using the default")
+            dwell = None
+        if dwell is not None and dwell <= 0:
+            warnings.append(f"dwell for {name} must be positive; using the default")
+            dwell = None
+        items.append({
+            "type": kind,
+            "path": name,
+            "url": path.resolve().as_uri(),
+            "_path": path.resolve(),
+            "dwell": dwell,
+            "badge": entry.get("badge", mv.get("badge", "")),
+            "category": entry.get("category", mv.get("category", "")),
+            "title": entry.get("title", mv.get("title", "")),
+            "description": entry.get("description", mv.get("description", "")),
+            "fit": fit,
+            "audio": bool(entry.get("audio", mv.get("audio", False))) and kind == "video",
+        })
+
+    if not items:
+        # Configurable empty state: no usable media at all.
+        items = [{
+            "type": "empty", "path": "", "url": "", "_path": None, "dwell": None,
+            "badge": mv.get("empty_badge", "STANDBY"), "category": "",
+            "title": mv.get("empty_text", ""), "description": mv.get("empty_description", ""),
+            "fit": "cover", "audio": False,
+        }]
+    return items
+
+
+def finalize_media(d: dict, duration: float, fps, warnings: list) -> None:
+    """Resolve dwell times, snap them to whole frames, and build the media carousel config."""
+    items = d["media"]
+    real = [it for it in items if it["type"] in ("video", "image")]
+    frame = 1.0 / float(fps)
+    for it in items:
+        if it["dwell"] is None:
+            it["dwell"] = duration if len(real) <= 1 else 8.0
+        it["dwell"] = max(frame, round(float(it["dwell"]) * float(fps)) / float(fps))
+    d["has_media"] = bool(real)
+    d["media_cycle"] = sum(it["dwell"] for it in items)
+    d["carousels"]["media"] = {
+        "dwell": 8.0,
+        "dwells": [it["dwell"] for it in items],
+        "transition": 0.4, "effect": "fade", "offset": 0, "ease": "inOut", "count": len(items),
+    }
+    cycle = d["media_cycle"]
+    if real and abs(duration / cycle - round(duration / cycle)) > 1e-6:
+        warnings.append(f"duration ({duration:g}s) is not a multiple of the media cycle ({cycle:g}s): "
+                        f"the media will cut at the loop seam")
 
 
 def load_data(path: Path, warnings: list) -> dict:
@@ -154,17 +252,8 @@ def load_data(path: Path, warnings: list) -> dict:
     else:
         dd["weekday_text"], dd["date_text"] = dd.get("weekday", ""), dd.get("text", "")
 
-    mv = d["main_video"]
-    mv["_path"] = None
-    mv["url"] = ""
-    if mv.get("path"):
-        p = resolve_path(base, mv["path"])
-        if p.exists():
-            mv["_path"], mv["url"] = p.resolve(), p.resolve().as_uri()
-        else:
-            warnings.append(f"main video not found: {p} (using placeholder)")
-    if mv.get("fit") not in ("cover", "contain"):
-        mv["fit"] = "cover"
+    d["media"] = normalize_media(d["main_video"], base, warnings)
+    d["has_media"] = any(it["type"] in ("video", "image") for it in d["media"])
 
     for st in d["timetable"]["stages"]:
         if len(st.get("rows", [])) > 4:
@@ -220,6 +309,8 @@ def loop_report(d: dict, duration: float, fps) -> tuple[list, list]:
     lines, warns = [], []
     cycles = []
     for name, c in d["carousels"].items():
+        if name == "media":
+            continue                          # reported separately below
         if c["count"] > 1:
             cyc = frac(c["count"]) * frac(c["dwell"])
             cycles.append(cyc)
@@ -230,21 +321,34 @@ def loop_report(d: dict, duration: float, fps) -> tuple[list, list]:
         elif c["count"] == 1:
             lines.append(f"  {name:7s} 1 slide (static)")
         else:
-            lines.append(f"  {name:7s} empty")
+            key = "announcements" if name == "ann" else name
+            lines.append(f"  {name:7s} empty (using {key}.empty_text)")
     if cycles:
         L = lcm_frac(cycles)
         lines.append(f"  loop-safe durations: multiples of {float(L):g}s  ({float(L):g}, {float(2*L):g}, {float(3*L):g}, ...)")
     if abs(duration * float(fps) - round(duration * float(fps))) > 1e-6:
         warns.append(f"duration x fps ({duration * float(fps):g}) is not a whole number of frames")
-    vp = d["main_video"].get("_path")
-    if vp:
-        vd = probe_duration(vp)
-        if vd:
-            ratio = duration / vd
-            lines.append(f"  main video {vd:g}s  -> loops {ratio:g}x in {duration:g}s")
-            if abs(ratio - round(ratio)) > 0.02 or round(ratio) < 1:
-                warns.append(f"main video ({vd:g}s) does not fit the duration ({duration:g}s) a whole number of times: "
-                             f"it will cut at the loop seam")
+    media = [it for it in d["media"] if it["type"] in ("video", "image")]
+    if not media:
+        lines.append("  media   empty (using main_video.empty_text)")
+    else:
+        cycle = d["media_cycle"]
+        kinds = "+".join(it["type"] for it in media)
+        ok = abs(duration / cycle - round(duration / cycle)) <= 1e-6
+        dwells = " + ".join(f"{it['dwell']:g}s" for it in media)
+        lines.append(f"  media   {len(media)} items ({kinds}): {dwells} = {cycle:g}s cycle  "
+                     f"{'OK' if ok else 'NOT a divisor of duration'}")
+        for index, it in enumerate(media, start=1):
+            if it["type"] != "video":
+                continue
+            vd = probe_duration(it["_path"])
+            if not vd:
+                continue
+            ratio = it["dwell"] / vd
+            lines.append(f"          #{index} video {vd:g}s in {it['dwell']:g}s slot -> {ratio:g}x")
+            if abs(ratio - round(ratio)) > 0.02:
+                warns.append(f"media item #{index} ({vd:g}s video) does not fit its "
+                             f"{it['dwell']:g}s slot a whole number of times: it will be cut")
     return lines, warns
 
 
@@ -401,10 +505,18 @@ def choose_video_encoder(o: dict) -> tuple[str, bool]:
     return ("libx265" if want_h265 else "libx264"), False
 
 
-def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dict, out_path: Path, still: bool):
-    mv = d["main_video"]
-    vpath = mv.get("_path")
+def media_fit_filter(w: int, h: int, fit: str) -> str:
+    if fit == "contain":
+        return (f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black")
+    return f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}"
+
+
+def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dict,
+           out_path: Path, still: bool, t: float = 0.0):
+    """Composite the media playlist under the transparent overlay, then encode."""
     o = d["output"]
+    fps_f = float(fps)
     s = W / DESIGN_W
     bleed = 2
     x0 = max(0, int(math.floor(rect["x"] * s)) - bleed)
@@ -413,35 +525,65 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
     y1 = min(H, int(math.ceil((rect["y"] + rect["h"]) * s)) + bleed)
     w, h = even(x1 - x0), even(y1 - y0)
 
+    media = [it for it in d["media"] if it["type"] in ("video", "image") and it.get("_path")]
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1"]
-    if vpath:
-        cmd += ["-stream_loop", "-1", "-i", str(vpath)]
-    cmd += ["-framerate", str(fps), "-i", str(seq_dir / "%06d.png")]
-    ov = "[1:v]" if vpath else "[0:v]"
-
-    chains = []
-    if vpath:
-        if mv.get("fit") == "contain":
-            fit_f = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
-                     f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black")
+    for it in media:
+        if it["type"] == "video":
+            cmd += ["-stream_loop", "-1", "-i", str(it["_path"])]
         else:
-            fit_f = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}"
-        chains.append(f"[0:v]fps={fps},{fit_f},setsar=1[v]")
-        chains.append(f"color=c=black:s={W}x{H}:r={fps}[bg]")
-        chains.append(f"[bg][v]overlay={x0}:{y0}[b1]")
-        chains.append(f"[b1]{ov}overlay=0:0:format=auto:shortest=1[o]")
+            cmd += ["-loop", "1", "-framerate", str(fps_f), "-i", str(it["_path"])]
+    seq_input = len(media)
+    cmd += ["-framerate", str(fps_f), "-i", str(seq_dir / "%06d.png")]
+
+    chains, video_labels, audio_labels = [], [], []
+    repeats = min(200, max(1, math.ceil((n_frames / fps_f) / d["media_cycle"] - 1e-9))) if media else 0
+    for rep in range(repeats):
+        for idx, it in enumerate(media):
+            label = f"m{rep}_{idx}"
+            chains.append(
+                f"[{idx}:v]trim=duration={it['dwell']:.6f},setpts=PTS-STARTPTS,fps={fps_f},"
+                f"{media_fit_filter(w, h, it['fit'])},setsar=1,format=yuv420p[{label}]"
+            )
+            video_labels.append(f"[{label}]")
+
+    if media:
+        chains.append("".join(video_labels) + f"concat=n={len(video_labels)}:v=1:a=0[t]")
+        if still:
+            local = t % d["media_cycle"]
+            chains.append(f"[t]trim=start={local:.6f}:duration={1 / fps_f:.6f},setpts=PTS-STARTPTS[track]")
+        else:
+            chains.append("[t]null[track]")
+        chains.append(f"color=c=black:s={W}x{H}:r={fps_f}[bg]")
+        chains.append(f"[bg][track]overlay={x0}:{y0}[b1]")
+        chains.append(f"[b1][{seq_input}:v]overlay=0:0:format=auto:shortest=1[o]")
     else:
-        chains.append(f"color=c=black:s={W}x{H}:r={fps}[bg]")
-        chains.append(f"[bg]{ov}overlay=0:0:format=auto:shortest=1[o]")
+        chains.append(f"color=c=black:s={W}x{H}:r={fps_f}[bg]")
+        chains.append(f"[bg][{seq_input}:v]overlay=0:0:format=auto:shortest=1[o]")
+
+    audio_inputs = 0
+    audio = bool(media and any(it["audio"] for it in media) and not still)
+    if audio:
+        for rep in range(repeats):
+            for idx, it in enumerate(media):
+                alabel = f"a{rep}_{idx}"
+                if it["audio"] and it["type"] == "video":
+                    src = f"[{idx}:a]"
+                else:
+                    cmd += ["-f", "lavfi", "-t", f"{it['dwell']:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
+                    src = f"[{seq_input + 1 + audio_inputs}:a]"
+                    audio_inputs += 1
+                chains.append(f"{src}atrim=duration={it['dwell']:.6f},asetpts=PTS-STARTPTS,"
+                              f"aformat=sample_rates=48000:channel_layouts=stereo[{alabel}]")
+                audio_labels.append(f"[{alabel}]")
+        chains.append("".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[a]")
+
     if still:
         chains.append("[o]format=rgb24[out]")
     else:
         chains.append("[o]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[out]")
     cmd += ["-filter_complex", ";".join(chains), "-map", "[out]"]
-
-    audio = bool(vpath and mv.get("audio") and not still)
     if audio:
-        cmd += ["-map", "0:a?", "-c:a", "aac", "-b:a", "192k", "-t", f"{n_frames / float(fps):.6f}"]
+        cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-t", f"{n_frames / fps_f:.6f}"]
     cmd += ["-frames:v", str(1 if still else n_frames)]
 
     if not still:
@@ -533,7 +675,7 @@ def build_still(name: str, size, d: dict, html_path: Path, t: float, workers: in
     out_dir = d["_base"] / d["output"]["dir"]
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"still_{name}.png"
-    encode(d, work / "seq", W, H, fps, 1, rect1, out, still=True)
+    encode(d, work / "seq", W, H, fps, 1, rect1, out, still=True, t=t)
     shutil.rmtree(work, ignore_errors=True)
     print(f"[{name}] still at t={t:g}s -> {out}")
 
@@ -563,6 +705,7 @@ def main():
     fps = args.fps if args.fps is not None else o["fps"]
     if isinstance(fps, float) and fps == int(fps):
         fps = int(fps)
+    finalize_media(d, duration, fps, warnings)
 
     lines, loop_warns = loop_report(d, duration, fps)
     warnings += loop_warns

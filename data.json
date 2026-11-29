@@ -36,7 +36,10 @@
     "title": "Introducing Our Department",
     "description": "A short overview of programs and facilities",
     "fit": "cover",
-    "audio": false
+    "audio": false,
+    "empty_badge": "STANDBY",
+    "empty_text": "No media available at the moment. Please check back later.",
+    "empty_description": "Add a video or image to main_video in data.json."
   },
 
   "timetable": {
@@ -95,6 +98,7 @@
     "subtitle": "Updated today",
     "per_page": 4,
     "dwell": 20, "transition": 0.6, "effect": "slide-up", "offset": 5,
+    "empty_text": "There are no announcements at the moment. Please check back later.",
     "entries": [
       { "level": "urgent",   "tag": "URGENT",   "category": "Exams",        "date": "03 Dec", "title": "Mid-Term Examination Schedule Released", "text": "Placeholder text: exam halls and timings are now posted on the notice board." },
       { "level": "change",   "tag": "CHANGE",   "category": "Schedule",     "date": "01 Dec", "title": "Lecture Time Change – Second Year", "text": "Placeholder text: one lecture moved to a different hall this week." },
@@ -110,6 +114,7 @@
     "title_ar": "مقولات العلماء",
     "subtitle": "Scientific Wisdom",
     "dwell": 10, "transition": 0.8, "effect": "fade", "offset": 7.5,
+    "empty_text": "No quotes available at the moment.",
     "entries": [
       { "ar": "الخيال أهم من المعرفة.", "en": "Imagination is more important than knowledge.", "author": "Albert Einstein", "role": "Physicist" },
       { "ar": "لا شيء في الحياة يدعو للخوف، بل للفهم فقط.", "en": "Nothing in life is to be feared, it is only to be understood.", "author": "Marie Curie", "role": "Physicist & Chemist" },

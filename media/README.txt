@@ -4,6 +4,19 @@ Put your media here and point to it from data.json (paths are relative to data.j
   college.png      college logo — supplied mark (currently testtttt-removebg-preview.png)
   department.png   department logo
   staff1.jpg ...   lecturer photos (portrait, about 3:4)
-  main.mp4         the main video that plays inside the video window (H.264 MP4 recommended)
+  intro.mp4        first clip for the main media playlist
+  campus.jpg       still image for the main media playlist
 
-Anything missing is skipped with a warning; logos and photos fall back to placeholder emblems / initials.
+The centre window can show one file ("main_video": {"path": "media/intro.mp4"}) or a playlist:
+
+  "main_video": {
+    "items": [
+      {"type": "video", "path": "media/intro.mp4", "dwell": 12, "title": "Our Department"},
+      {"type": "image", "path": "media/campus.jpg", "dwell": 8, "title": "Our Campus"}
+    ],
+    "empty_text": "No media available at the moment."
+  }
+
+Videos loop inside their dwell; images hold for their dwell; the list cycles. If a file is missing it is
+warned and skipped. If nothing usable remains, empty_text is shown instead. Logos/photos without files
+fall back to placeholder emblems / initials.

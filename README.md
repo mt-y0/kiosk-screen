@@ -19,7 +19,9 @@ Built for an **Electronics & Communications Engineering** department display (55
 - **Editable design** — layout, typography and transitions live in [`MOCKUP.html`](MOCKUP.html).
 - **True 2K & 4K @ 60 fps** — a fixed 1920×1080 canvas is scaled by Chromium, independent of your monitor.
 - **Fast** — identical "hold" frames are deduplicated, so a 40-second loop needs only a few hundred screenshots.
-- **Real video in the frame** — ffmpeg composites `media/main.mp4` into a transparent hole in the overlay.
+- **Media playlists** — mix several videos and images in the centre frame, each with its own `dwell`; the old single-file setup still works.
+- **Configurable empty states** — write your own "no announcements / no quotes / no media" messages in `data.json`.
+- **Real video in the frame** — ffmpeg composites the media track into a transparent hole in the overlay.
 - **GPU when available** — NVENC is detected automatically; otherwise it falls back to libx264/libx265.
 - **Live progress bars** for both rendering and encoding.
 - **Arabic RTL** quotes are shaped by Chromium; missing logos/photos fall back to emblems and initials.
@@ -58,7 +60,7 @@ flowchart LR
     B --> D["build/page.html"]
     D --> E["Chromium<br/><i>kiosk.setTime(t)</i>"]
     E --> F["transparent PNGs<br/><i>deduped</i>"]
-    G["media/main.mp4"] --> H["ffmpeg composite"]
+    G["media/ videos + images"] --> H["ffmpeg composite"]
     F --> H
     H --> I["output/kiosk_2k.mp4"]
     H --> J["output/kiosk_4k.mp4"]
@@ -77,7 +79,7 @@ The overlay is transparent where the video belongs. ffmpeg places the looping ma
 | [`media/`](media/) | **Assets** — `college.png` is the supplied college logo; add logos, staff photos and `main.mp4` here |
 | [`generator.py`](generator.py) | Orchestration — only change this for renderer/encoder behaviour |
 
-`data.json` sections: `output`, `branding`, `date`, `main_video`, `timetable`, `staff`, `announcements`, `quotes`, `footer`. Each carousel accepts `dwell`, `transition`, `effect` and `offset`. See [USAGE.md](USAGE.md) for field-by-field examples.
+`data.json` sections: `output`, `branding`, `date`, `main_video`, `timetable`, `staff`, `announcements`, `quotes`, `footer`. Each carousel accepts `dwell`, `transition`, `effect` and `offset`. `main_video` takes either one `path` or an `items[]` playlist of videos/images with per-item `dwell`; `announcements`, `quotes` and `main_video` each have an `empty_text` message for when there is nothing to show. See [USAGE.md](USAGE.md) for copy-paste examples.
 
 ---
 
@@ -105,7 +107,7 @@ python generator.py [--check] [--preview] [--still T] [--res 2k|4k]
 
 ## 🔁 Seamless loops
 
-`duration_seconds` must be a multiple of every carousel cycle (`slide count × dwell`). `--check` prints the safe values:
+`duration_seconds` must be a multiple of every carousel cycle (`slide count × dwell`) and of the media cycle (`sum of item dwells`). `--check` prints the safe values:
 
 ```text
   tt      4 slides x 10s = 40s cycle  OK

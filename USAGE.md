@@ -59,7 +59,7 @@ Open `data.json`. Every section maps to a part of the screen:
 | `output` | fps, duration, 2K/4K sizes, codec, quality, GPU on/off |
 | `branding` | University / college / department names and the three header logos |
 | `date` | Auto date at generation time, or a fixed date |
-| `main_video` | The clip inside the centre video window |
+| `main_video` | The centre media window: one clip **or a playlist of videos/images** with per-item dwell; its empty-state text |
 | `timetable` | Four year tabs, up to four rows each |
 | `staff` | Faculty cards that rotate |
 | `announcements` | Colour-coded notes, paged |
@@ -131,6 +131,73 @@ Max four rows per stage; extra rows are ignored with a warning.
 { "ar": "العلم نور", "en": "Knowledge is light.", "author": "Author", "role": "Scholar" }
 ```
 
+### When a section is empty — your own message
+
+If you leave `entries` empty (or delete the list), the screen shows a message that **you** write in `data.json` — nothing is hardcoded:
+
+```json
+"announcements": {
+  "empty_text": "No announcements right now. Check the notice board tomorrow."
+},
+"quotes": {
+  "empty_text": "No quotes available at the moment."
+},
+"main_video": {
+  "empty_badge": "OFF AIR",
+  "empty_text": "No media to show right now.",
+  "empty_description": "The next clip will appear here automatically."
+}
+```
+
+Just set `"entries": []` (and for media, remove `path`/`items`) to see it. `python generator.py --check` prints `empty (using <section>.empty_text)` so you can confirm it is active.
+
+### Main media playlist (several videos / pictures)
+
+Use `main_video.items` instead of the single `path`. Every item has a `type`, a `path`, and a `dwell` (how many seconds it stays on screen). The generator cycles through them in order and repeats the playlist to fill the whole loop. Each item can also have its own caption.
+
+```json
+"main_video": {
+  "badge": "NOW PLAYING",
+  "fit": "cover",
+  "audio": false,
+  "items": [
+    {
+      "type": "video",
+      "path": "media/intro.mp4",
+      "dwell": 12,
+      "badge": "DEPARTMENT FILM",
+      "category": "Introduction",
+      "title": "Inside Our Department",
+      "description": "Programs, labs and student life",
+      "fit": "cover",
+      "audio": false
+    },
+    {
+      "type": "image",
+      "path": "media/campus.jpg",
+      "dwell": 8,
+      "badge": "CAMPUS",
+      "category": "Gallery",
+      "title": "Our Campus",
+      "description": "A quiet place to learn and meet",
+      "fit": "contain"
+    }
+  ],
+  "empty_text": "No media available at the moment."
+}
+```
+
+That example shows the video for 12s, the picture for 8s, then repeats (20s cycle). With `output.duration_seconds: 40` the playlist runs twice, so the loop is seamless.
+
+Rules:
+
+- `type` is `video` or `image`. If you omit it, the file extension decides (`.mp4`, `.mov`, `.webm`… = video; `.jpg`, `.png`, `.webp`… = image).
+- `dwell` is seconds. Values are rounded to whole frames.
+- `badge`, `category`, `title`, `description`, `fit` and `audio` are optional per item — anything you leave out is inherited from the top level of `main_video`.
+- A video shorter than its `dwell` loops inside its slot; a longer one is cut, so `--check` will warn you.
+- The old single `"path": "media/main.mp4"` still works — it is treated as one item that fills the whole loop. You do not have to migrate.
+- `audio` is taken from video items; picture slots are silent. Prefer a single video when you need sound.
+
 ### Timing knobs
 
 Each carousel has:
@@ -140,7 +207,7 @@ Each carousel has:
 - `effect` — `fade`, `slide`, `slide-up`, `zoom`, or `none`
 - `offset` — delay before its first slide (used to stagger things)
 
-The main video has `fit` (`cover` or `contain`) and `audio` (true/false).
+The main media has `fit` (`cover` or `contain`) and `audio` (true/false), and each playlist item adds its own `dwell`.
 
 ---
 
@@ -193,7 +260,9 @@ Every carousel repeats after `number of slides × dwell` seconds. For a clean se
   loop-safe durations: multiples of 40s  (40, 80, 120, ...)
 ```
 
-So 40, 80 or 120 seconds are safe. 45 seconds is not — the loop would jump. The main video should also fit a whole number of times; `--check` tells you if it doesn't.
+So 40, 80 or 120 seconds are safe. 45 seconds is not — the loop would jump.
+
+The media playlist is a cycle too: `sum of all item dwells`. In the example above (12s + 8s = 20s), 40s and 60s are safe. Each video should also fit its own slot a whole number of times — `--check` prints the media cycle and warns if anything will be cut.
 
 ---
 
@@ -221,6 +290,8 @@ output/still_2k.png      created by --still
 | Player won't play 4K | Use `codec: h264`, 30 fps, or build only 2K |
 | Loop jumps at the end | Run `--check` and use one of the printed loop-safe durations |
 | Missing media warnings | Put the file in `media/` and fix the path in `data.json` |
+| "No announcements / quotes / media" appears | The list is empty; edit the matching `empty_text` in `data.json` |
+| Playlist skips an item | Check its `path` and `type`, then run `--check` |
 | Playwright can't find Chromium | `python -m playwright install chromium` |
 
 ---
@@ -228,7 +299,7 @@ output/still_2k.png      created by --still
 ## 9. Before you copy to a USB stick
 
 1. Replace all placeholder names, photos and logos in `data.json` / `media/`.
-2. Put the real department clip at `media/main.mp4`.
+2. Put the real department clip(s) / photos in `media/` and list them under `main_video.items`, or keep the single `main_video.path`.
 3. Run `python generator.py --check` — no warnings.
 4. Run `python generator.py --preview` and watch a full loop in the browser.
 5. Run `python generator.py` to build both MP4s.
