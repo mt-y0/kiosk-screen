@@ -41,7 +41,7 @@ DEFAULTS = {
     "branding": {
         "university_name": "University Name", "college_name": "College of Engineering",
         "department_name": "Department Name", "department_name_ar": "",
-        "university_logo": "", "department_logo": "",
+        "university_logo": "", "college_logo": "", "department_logo": "",
     },
     "date": {"mode": "auto", "weekday_format": "%A", "date_format": "%d %B %Y", "weekday": "", "text": ""},
     "main_video": {
@@ -143,6 +143,7 @@ def load_data(path: Path, warnings: list) -> dict:
 
     b = d["branding"]
     b["university_logo_url"] = media_url(base, b.get("university_logo", ""), warnings, "branding.university_logo")
+    b["college_logo_url"] = media_url(base, b.get("college_logo", ""), warnings, "branding.college_logo")
     b["department_logo_url"] = media_url(base, b.get("department_logo", ""), warnings, "branding.department_logo")
 
     dd = d["date"]

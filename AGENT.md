@@ -31,8 +31,9 @@ The layout/effects live in **`MOCKUP.html`** and can be edited by hand.
   (`[data-video-slot]`); ffmpeg scales the real video into that hole *under* the transparent overlay.
 - The user sets the loop length (`output.duration_seconds`); generator checks it so the loop is seamless.
 - Design history: scaled-down typography for a 55–60" screen; no clock; lecturer photos are small
-  portrait rectangles at the top-left of the card; header has two logo slots (university + department)
-  with generic emblem fallbacks when logo files are missing; all data is placeholder.
+  portrait rectangles at the top-left of the card; header has three logo slots (university + college +
+  department) with generic emblem fallbacks when logo files are missing. `media/college.png` is the
+  supplied college mark; the other content is still placeholder.
 
 ## 3. How it works
 
@@ -73,7 +74,7 @@ Missing keys fall back to defaults inside `generator.py` (`DEFAULTS`). Media pat
 | Section | Keys |
 |---|---|
 | `output` | `dir`, `basename`, `fps`, `duration_seconds`, `resolutions` (`{"2k":[2560,1440],"4k":[3840,2160]}`), `codec` (`h264`/`h265`), `crf`, `preset`, `gpu` (default `true`; NVENC when available, else CPU fallback) |
-| `branding` | `university_name`, `college_name`, `department_name`, `department_name_ar`, `university_logo`, `department_logo` |
+| `branding` | `university_name`, `college_name`, `department_name`, `department_name_ar`, `university_logo`, `college_logo`, `department_logo` |
 | `date` | `mode` (`auto` = date when generating, or `fixed`), `weekday_format`, `date_format` (strftime), `weekday`, `text` (used when fixed) |
 | `main_video` | `path`, `badge`, `category`, `title`, `description`, `fit` (`cover`/`contain`), `audio` (bool) |
 | `timetable` | `title`, `subtitle`, carousel keys, `stages[]` → `{label, rows[]}`; rows → `{subject, room, start, end}` (max 4 rows) |
@@ -150,5 +151,6 @@ Browser: Playwright's Chromium is used first; if it isn't installed the generato
       Loop seam verified: page state at t=0, 40, 80 identical for the default data.json.
 - Observed speed (4K, 15fps test): about 10 fps encode, so expect roughly 1–3 minutes for a 40s @ 30fps loop.
 - Not yet tested: Windows/macOS, `--no-dedupe`, `codec: h265`, `main_video.audio: true`, real photos/logos.
-- [ ] Owner to supply: real logos, lecturer photos, real timetable/staff/announcements/quotes, main video, Arabic font if needed.
+- [x] College logo supplied (`media/college.png`). Owner to supply: university + department logos, lecturer
+       photos, real timetable/staff/announcements/quotes, main video, Arabic font if needed.
 - [ ] Optional ideas: background music, multiple main videos in sequence, caption timeline for the main video.
