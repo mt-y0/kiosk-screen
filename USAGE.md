@@ -59,7 +59,7 @@ Open `data.json`. Every section maps to a part of the screen:
 | `output` | fps, duration, 2K/4K sizes, codec, quality, GPU on/off |
 | `branding` | University / college / department names and the three header logos |
 | `date` | Auto date at generation time, or a fixed date |
-| `main_video` | The centre media window: one clip **or a playlist of videos/images** with per-item dwell; its empty-state text |
+| `main_video` | The centre media window: one clip **or a playlist of videos/images** with per-item dwell, crossfade and cycle count; its empty-state text |
 | `timetable` | Four year tabs, up to four rows each |
 | `staff` | Faculty cards that rotate |
 | `announcements` | Colour-coded notes, paged |
@@ -153,10 +153,13 @@ Just set `"entries": []` (and for media, remove `path`/`items`) to see it. `pyth
 
 ### Main media playlist (several videos / pictures)
 
-Use `main_video.items` instead of the single `path`. Every item has a `type`, a `path`, and a `dwell` (how many seconds it stays on screen). The generator cycles through them in order and repeats the playlist to fill the whole loop. Each item can also have its own caption.
+Use `main_video.items` instead of the single `path`. Every item has a `type`, a `path`, and a `dwell` (how many seconds it stays on screen). The generator cycles through them in order; set `cycles` to say how many times to play the playlist, or leave it at `0` to keep using `output.duration_seconds`. `fade` crossfades between items, including the last item back to the first at the loop point. Each item can also have its own caption.
 
 ```json
 "main_video": {
+  "cycles": 2,
+  "fade": 0.5,
+  "transition": "fade",
   "badge": "NOW PLAYING",
   "fit": "cover",
   "audio": false,
@@ -187,16 +190,18 @@ Use `main_video.items` instead of the single `path`. Every item has a `type`, a 
 }
 ```
 
-That example shows the video for 12s, the picture for 8s, then repeats (20s cycle). With `output.duration_seconds: 40` the playlist runs twice, so the loop is seamless.
+That example shows the video for 12s, the picture for 8s, with a 0.5s crossfade at each change (20s cycle), repeated twice — so the loop is **40s** without writing a duration by hand. The fade into the video starts at 19.5s and finishes exactly at 20s, which is also the seam into the next cycle.
 
 Rules:
 
 - `type` is `video` or `image`. If you omit it, the file extension decides (`.mp4`, `.mov`, `.webm`… = video; `.jpg`, `.png`, `.webp`… = image).
 - `dwell` is seconds. Values are rounded to whole frames.
 - `badge`, `category`, `title`, `description`, `fit` and `audio` are optional per item — anything you leave out is inherited from the top level of `main_video`.
-- A video shorter than its `dwell` loops inside its slot; a longer one is cut, so `--check` will warn you.
+- A video shorter than its `dwell` loops inside its slot; a longer one is cut, so `--check` will warn you. With `fade`, the last fraction of the clip is borrowed from its next loop so the crossfade has real frames to blend.
+- `fade` is seconds of crossfade; it is clamped to the shortest `dwell` and ignored for a single media item. `transition` picks the ffmpeg xfade effect (`fade`, `dissolve`, `slideleft`, `wipeup`, …); default `fade`.
+- `cycles` is a positive integer. When set, it wins over `output.duration_seconds` and `--duration`: duration = `cycles × sum(dwells)`. Other carousels still need to divide that duration — `--check` tells you safe `dwell` values.
 - The old single `"path": "media/main.mp4"` still works — it is treated as one item that fills the whole loop. You do not have to migrate.
-- `audio` is taken from video items; picture slots are silent. Prefer a single video when you need sound.
+- `audio` is taken from video items; picture slots are silent. Audio crossfades to match the picture when `fade` is set.
 
 ### Timing knobs
 
@@ -207,7 +212,7 @@ Each carousel has:
 - `effect` — `fade`, `slide`, `slide-up`, `zoom`, or `none`
 - `offset` — delay before its first slide (used to stagger things)
 
-The main media has `fit` (`cover` or `contain`) and `audio` (true/false), and each playlist item adds its own `dwell`.
+The main media has `fit` (`cover` or `contain`), `audio` (true/false), `fade` (crossfade seconds), `transition` (xfade effect name) and `cycles` (playlist repeats), and each playlist item adds its own `dwell`. The media caption slides fade at the **end** of each dwell so they match the picture; the other carousels fade at the start of each slide as before.
 
 ---
 
@@ -238,6 +243,8 @@ python generator.py --still 12           PNG still at t=12s
 python generator.py                      build 2K + 4K MP4
 python generator.py --res 2k             only 2K
 python generator.py --res 4k --duration 80 --fps 30
+python generator.py --cycles 3           duration = 3 × media playlist cycle
+python generator.py --fade 0.8           override main_video.fade
 python generator.py --workers 4          more parallel screenshot workers
 python generator.py --no-gpu             force CPU encoding
 python generator.py --no-dedupe          screenshot every frame (debug effects)
@@ -250,19 +257,21 @@ Progress bars appear while rendering and encoding. On a machine with an NVIDIA G
 
 ## 6. Seamless loops, explained simply
 
-Every carousel repeats after `number of slides × dwell` seconds. For a clean seam, the total `duration_seconds` must be a multiple of all of them. `--check` prints the safe numbers:
+Every carousel repeats after `number of slides × dwell` seconds. For a clean seam, the total duration must be a multiple of all of them. `--check` prints the safe numbers. If you set `main_video.cycles`, the generator works out the duration from the media playlist first (`cycles × sum(dwells)`), then checks the other carousels against it:
 
 ```text
-  tt      4 slides x 10s = 40s cycle  OK
-  staff   4 slides x 10s = 40s cycle  OK
-  quotes  4 slides x 10s = 40s cycle  OK
-  ann     2 slides x 20s = 40s cycle  OK
-  loop-safe durations: multiples of 40s  (40, 80, 120, ...)
+  tt      4 slides x 3.5s = 14s cycle  OK
+  staff   4 slides x 3.5s = 14s cycle  OK
+  quotes  4 slides x 3.5s = 14s cycle  OK
+  ann     2 slides x 7s = 14s cycle  OK
+  loop-safe durations: multiples of 14s  (14, 28, 42, ...)
+  media   2 items (video+image): 4s + 10s = 14s cycle, 2 cycle(s)  OK
+          fade 0.5s at every boundary, including the wrap to item #1
 ```
 
-So 40, 80 or 120 seconds are safe. 45 seconds is not — the loop would jump.
+So with a 14s media cycle, 14, 28 or 42 seconds are safe. 30 seconds is not — the loop would jump.
 
-The media playlist is a cycle too: `sum of all item dwells`. In the example above (12s + 8s = 20s), 40s and 60s are safe. Each video should also fit its own slot a whole number of times — `--check` prints the media cycle and warns if anything will be cut.
+A crossfade does **not** add to the duration: the transition starts `fade` seconds before a dwell boundary and ends on it. The last transition runs from the final item back into item #1 and ends exactly on the loop seam, so there is no separate whole-frame fade at the end. Each video should fit its own slot a whole number of times — `--check` prints the media cycle and warns if a no-fade item will be cut.
 
 ---
 
@@ -288,7 +297,8 @@ output/still_2k.png      created by --still
 | Arabic shows as boxes | Install Noto Naskh Arabic / Amiri, or add `@font-face` in `MOCKUP.html` |
 | Video window is black | Something opaque is covering `[data-video-slot]`; keep it transparent |
 | Player won't play 4K | Use `codec: h264`, 30 fps, or build only 2K |
-| Loop jumps at the end | Run `--check` and use one of the printed loop-safe durations |
+| Loop jumps at the end | Run `--check` and use one of the printed loop-safe durations, or set `main_video.cycles` and retime the other carousels to the printed LCM |
+| Fade looks like a hard cut | `fade` needs at least two media items and must be shorter than every `dwell`; check the `Loop:` report |
 | Missing media warnings | Put the file in `media/` and fix the path in `data.json` |
 | "No announcements / quotes / media" appears | The list is empty; edit the matching `empty_text` in `data.json` |
 | Playlist skips an item | Check its `path` and `type`, then run `--check` |
@@ -299,7 +309,7 @@ output/still_2k.png      created by --still
 ## 9. Before you copy to a USB stick
 
 1. Replace all placeholder names, photos and logos in `data.json` / `media/`.
-2. Put the real department clip(s) / photos in `media/` and list them under `main_video.items`, or keep the single `main_video.path`.
+2. Put the real department clip(s) / photos in `media/` and list them under `main_video.items` (with `fade` / `cycles` if you want crossfades or playlist-driven length), or keep the single `main_video.path`.
 3. Run `python generator.py --check` — no warnings.
 4. Run `python generator.py --preview` and watch a full loop in the browser.
 5. Run `python generator.py` to build both MP4s.

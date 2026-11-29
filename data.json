@@ -31,6 +31,9 @@
 
   "main_video": {
     "path": "media/main.mp4",
+    "cycles": 0,
+    "fade": 0,
+    "transition": "fade",
     "badge": "NOW PLAYING",
     "category": "Department Introduction",
     "title": "Introducing Our Department",

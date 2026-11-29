@@ -6,6 +6,8 @@
     python3 generator.py --preview       # live preview page (build/preview.html)
     python3 generator.py --still 12      # PNG still at t=12s
     python3 generator.py --res 4k        # only one resolution
+    python3 generator.py --cycles 2      # duration = 2 × media playlist cycle
+    python3 generator.py --fade 0.5      # override main_video.fade
 
 See AGENT.md for the full documentation.
 """
@@ -46,6 +48,7 @@ DEFAULTS = {
     "date": {"mode": "auto", "weekday_format": "%A", "date_format": "%d %B %Y", "weekday": "", "text": ""},
     "main_video": {
         "path": "", "items": [], "dwell": None,
+        "cycles": 0, "fade": 0.0, "transition": "fade",
         "badge": "NOW PLAYING", "category": "", "title": "", "description": "",
         "fit": "cover", "audio": False,
         "empty_badge": "STANDBY", "empty_text": "No media available at the moment.",
@@ -209,26 +212,73 @@ def normalize_media(mv: dict, base: Path, warnings: list) -> list:
     return items
 
 
-def finalize_media(d: dict, duration: float, fps, warnings: list) -> None:
-    """Resolve dwell times, snap them to whole frames, and build the media carousel config."""
+def snap_seconds(value, fps, warnings: list, what: str) -> float:
+    """Turn a user-supplied number of seconds into a whole number of frames."""
+    frame = 1.0 / float(fps)
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        warnings.append(f"invalid {what}; using 0")
+        return 0.0
+    if seconds < 0:
+        warnings.append(f"{what} cannot be negative; using 0")
+        return 0.0
+    return round(seconds * float(fps)) / float(fps)
+
+
+def media_transition_name(value) -> str:
+    """Keep the xfade transition name simple so it is safe inside filter_complex."""
+    name = str(value or "fade").strip().lower()
+    return name if re.fullmatch(r"[a-z0-9_]+", name) else "fade"
+
+
+def finalize_media(d: dict, duration_hint: float, fps, warnings: list, cycles: int = 0) -> float:
+    """Resolve dwell/fade, build the media carousel config, and return the loop duration.
+
+    When `cycles` is set, duration is derived from the playlist: cycles × sum(dwells).
+    Otherwise the old `output.duration_seconds` behaviour is kept.
+    """
     items = d["media"]
     real = [it for it in items if it["type"] in ("video", "image")]
     frame = 1.0 / float(fps)
     for it in items:
         if it["dwell"] is None:
-            it["dwell"] = duration if len(real) <= 1 else 8.0
-        it["dwell"] = max(frame, round(float(it["dwell"]) * float(fps)) / float(fps))
+            # A single legacy item used to fill the whole loop. With cycles, every item
+            # needs its own slot, so fall back to the normal 8s default instead.
+            it["dwell"] = duration_hint if cycles <= 0 and len(real) <= 1 else 8.0
+        it["dwell"] = max(frame, snap_seconds(it["dwell"], fps, warnings, "media dwell"))
     d["has_media"] = bool(real)
     d["media_cycle"] = sum(it["dwell"] for it in items)
+
+    fade = snap_seconds(d["main_video"].get("fade", 0), fps, warnings, "main_video.fade")
+    if len(real) < 2:
+        if fade > 0:
+            warnings.append("main_video.fade needs at least two media items; disabling it")
+        fade = 0.0
+    elif fade > 0:
+        shortest = min(it["dwell"] for it in real)
+        if fade > shortest:
+            warnings.append(f"main_video.fade ({fade:g}s) is longer than the shortest "
+                            f"dwell ({shortest:g}s); clamping it")
+            fade = shortest
+    d["media_fade"] = fade
+    d["media_transition"] = media_transition_name(d["main_video"].get("transition", "fade"))
+
     d["carousels"]["media"] = {
         "dwell": 8.0,
         "dwells": [it["dwell"] for it in items],
-        "transition": 0.4, "effect": "fade", "offset": 0, "ease": "inOut", "count": len(items),
+        "transition": fade,
+        "transition_at": "end" if fade > 0 else "start",
+        "effect": "fade", "offset": 0, "ease": "inOut", "count": len(items),
     }
+
+    duration = cycles * d["media_cycle"] if cycles > 0 else duration_hint
+    d["output"]["duration_seconds"] = duration
     cycle = d["media_cycle"]
     if real and abs(duration / cycle - round(duration / cycle)) > 1e-6:
         warnings.append(f"duration ({duration:g}s) is not a multiple of the media cycle ({cycle:g}s): "
                         f"the media will cut at the loop seam")
+    return duration
 
 
 def load_data(path: Path, warnings: list) -> dict:
@@ -333,22 +383,30 @@ def loop_report(d: dict, duration: float, fps) -> tuple[list, list]:
         lines.append("  media   empty (using main_video.empty_text)")
     else:
         cycle = d["media_cycle"]
+        fade = d.get("media_fade", 0.0)
         kinds = "+".join(it["type"] for it in media)
         ok = abs(duration / cycle - round(duration / cycle)) <= 1e-6
         dwells = " + ".join(f"{it['dwell']:g}s" for it in media)
-        lines.append(f"  media   {len(media)} items ({kinds}): {dwells} = {cycle:g}s cycle  "
-                     f"{'OK' if ok else 'NOT a divisor of duration'}")
+        cycles = int(round(duration / cycle)) if ok else 0
+        suffix = f", {cycles} cycle(s)" if cycles else ""
+        lines.append(f"  media   {len(media)} items ({kinds}): {dwells} = {cycle:g}s cycle"
+                     f"{suffix}  {'OK' if ok else 'NOT a divisor of duration'}")
+        if fade > 0:
+            lines.append(f"          fade {fade:g}s at every boundary, including the wrap to item #1")
         for index, it in enumerate(media, start=1):
             if it["type"] != "video":
                 continue
             vd = probe_duration(it["_path"])
             if not vd:
                 continue
-            ratio = it["dwell"] / vd
-            lines.append(f"          #{index} video {vd:g}s in {it['dwell']:g}s slot -> {ratio:g}x")
-            if abs(ratio - round(ratio)) > 0.02:
+            slot = it["dwell"] + (fade if fade > 0 else 0)
+            ratio = slot / vd
+            note = " (fade borrows the next frames)" if fade > 0 else ""
+            lines.append(f"          #{index} video {vd:g}s in {it['dwell']:g}s slot"
+                         f" (+{fade:g}s fade) -> {ratio:g}x{note}")
+            if fade == 0 and abs(ratio - round(ratio)) > 0.02:
                 warns.append(f"media item #{index} ({vd:g}s video) does not fit its "
-                             f"{it['dwell']:g}s slot a whole number of times: it will be cut")
+                             f"{slot:g}s slot a whole number of times: it will be cut")
     return lines, warns
 
 
@@ -526,6 +584,8 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
     w, h = even(x1 - x0), even(y1 - y0)
 
     media = [it for it in d["media"] if it["type"] in ("video", "image") and it.get("_path")]
+    fade = float(d.get("media_fade", 0.0))
+    effect = d.get("media_transition", "fade") or "fade"
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1"]
     for it in media:
         if it["type"] == "video":
@@ -535,26 +595,61 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
     seq_input = len(media)
     cmd += ["-framerate", str(fps_f), "-i", str(seq_dir / "%06d.png")]
 
-    chains, video_labels, audio_labels = [], [], []
+    chains = []
     repeats = min(200, max(1, math.ceil((n_frames / fps_f) / d["media_cycle"] - 1e-9))) if media else 0
+    cumulative, acc = [], 0.0
+    for it in media:
+        acc += it["dwell"]
+        cumulative.append(acc)
+
+    cycle_labels = []
     for rep in range(repeats):
+        segments = []
         for idx, it in enumerate(media):
             label = f"m{rep}_{idx}"
             chains.append(
-                f"[{idx}:v]trim=duration={it['dwell']:.6f},setpts=PTS-STARTPTS,fps={fps_f},"
+                f"[{idx}:v]trim=duration={it['dwell'] + fade:.6f},setpts=PTS-STARTPTS,fps={fps_f},"
                 f"{media_fit_filter(w, h, it['fit'])},setsar=1,format=yuv420p[{label}]"
             )
-            video_labels.append(f"[{label}]")
+            segments.append(label)
+
+        if fade > 0 and len(media) > 1:
+            # Each transition *ends* on a dwell boundary. The extra segment at the end
+            # is the first item again, so the last fade lands exactly on the loop point.
+            wrap = f"w{rep}"
+            chains.append(
+                f"[0:v]trim=duration={fade:.6f},setpts=PTS-STARTPTS,fps={fps_f},"
+                f"{media_fit_filter(w, h, media[0]['fit'])},setsar=1,format=yuv420p[{wrap}]"
+            )
+            segments.append(wrap)
+            current = segments[0]
+            for step in range(1, len(segments)):
+                offset = max(0.0, cumulative[step - 1] - fade)
+                out = f"x{rep}_{step}"
+                chains.append(f"[{current}][{segments[step]}]xfade=transition={effect}:"
+                              f"duration={fade:.6f}:offset={offset:.6f}[{out}]")
+                current = out
+            cycle_labels.append(current)
+        else:
+            cycle = f"c{rep}"
+            chains.append("".join(f"[{s}]" for s in segments)
+                          + f"concat=n={len(segments)}:v=1:a=0[{cycle}]")
+            cycle_labels.append(cycle)
 
     if media:
-        chains.append("".join(video_labels) + f"concat=n={len(video_labels)}:v=1:a=0[t]")
+        if len(cycle_labels) > 1:
+            chains.append("".join(f"[{c}]" for c in cycle_labels)
+                          + f"concat=n={len(cycle_labels)}:v=1:a=0[t]")
+            track = "t"
+        else:
+            track = cycle_labels[0]
         if still:
             local = t % d["media_cycle"]
-            chains.append(f"[t]trim=start={local:.6f}:duration={1 / fps_f:.6f},setpts=PTS-STARTPTS[track]")
-        else:
-            chains.append("[t]null[track]")
+            chains.append(f"[{track}]trim=start={local:.6f}:duration={1 / fps_f:.6f},"
+                          f"setpts=PTS-STARTPTS[track_cut]")
+            track = "track_cut"
         chains.append(f"color=c=black:s={W}x{H}:r={fps_f}[bg]")
-        chains.append(f"[bg][track]overlay={x0}:{y0}[b1]")
+        chains.append(f"[bg][{track}]overlay={x0}:{y0}[b1]")
         chains.append(f"[b1][{seq_input}:v]overlay=0:0:format=auto:shortest=1[o]")
     else:
         chains.append(f"color=c=black:s={W}x{H}:r={fps_f}[bg]")
@@ -562,20 +657,61 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
 
     audio_inputs = 0
     audio = bool(media and any(it["audio"] for it in media) and not still)
+
+    def audio_source(index: int, duration: float) -> str:
+        nonlocal audio_inputs
+        it = media[index]
+        if it["audio"] and it["type"] == "video":
+            return f"[{index}:a]"
+        cmd += ["-f", "lavfi", "-t", f"{duration:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        src = f"[{seq_input + 1 + audio_inputs}:a]"
+        audio_inputs += 1
+        return src
+
     if audio:
+        fade_audio = fade > 0 and len(media) > 1
         for rep in range(repeats):
+            audio_segments = []
             for idx, it in enumerate(media):
-                alabel = f"a{rep}_{idx}"
-                if it["audio"] and it["type"] == "video":
-                    src = f"[{idx}:a]"
-                else:
-                    cmd += ["-f", "lavfi", "-t", f"{it['dwell']:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
-                    src = f"[{seq_input + 1 + audio_inputs}:a]"
-                    audio_inputs += 1
-                chains.append(f"{src}atrim=duration={it['dwell']:.6f},asetpts=PTS-STARTPTS,"
-                              f"aformat=sample_rates=48000:channel_layouts=stereo[{alabel}]")
-                audio_labels.append(f"[{alabel}]")
-        chains.append("".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[a]")
+                seg_dur = it["dwell"] if (fade_audio and idx == 0) else it["dwell"] + fade
+                src = audio_source(idx, seg_dur)
+                filt = (f"atrim=duration={seg_dur:.6f},asetpts=PTS-STARTPTS,"
+                        f"aformat=sample_rates=48000:channel_layouts=stereo")
+                if fade_audio:
+                    if idx == 0:
+                        filt += f",afade=t=out:st={max(0.0, it['dwell'] - fade):.6f}:d={fade:.6f}"
+                    else:
+                        filt += f",afade=t=in:st=0:d={fade:.6f}"
+                        if idx == len(media) - 1:
+                            filt += f",afade=t=out:st={it['dwell']:.6f}:d={fade:.6f}"
+                    delay = 0.0 if idx == 0 else cumulative[idx - 1] - fade
+                    if delay > 0:
+                        filt += f",adelay={int(round(delay * 1000))}:all=1"
+                label = f"a{rep}_{idx}"
+                chains.append(f"{src}{filt}[{label}]")
+                audio_segments.append(label)
+
+            if fade_audio:
+                wrap_delay = d["media_cycle"] - fade
+                wrap_src = audio_source(0, fade)
+                chains.append(
+                    f"{wrap_src}atrim=duration={fade:.6f},asetpts=PTS-STARTPTS,"
+                    f"aformat=sample_rates=48000:channel_layouts=stereo,"
+                    f"afade=t=in:st=0:d={fade:.6f},adelay={int(round(wrap_delay * 1000))}:all=1"
+                    f"[a{rep}_w]"
+                )
+                audio_segments.append(f"a{rep}_w")
+                chains.append("".join(f"[{s}]" for s in audio_segments)
+                              + f"amix=inputs={len(audio_segments)}:duration=longest:normalize=0[a{rep}]")
+            else:
+                chains.append("".join(f"[{s}]" for s in audio_segments)
+                              + f"concat=n={len(audio_segments)}:v=0:a=1[a{rep}]")
+
+        if repeats > 1:
+            chains.append("".join(f"[a{r}]" for r in range(repeats))
+                          + f"concat=n={repeats}:v=0:a=1[a]")
+        else:
+            chains.append("[a0]anull[a]")
 
     if still:
         chains.append("[o]format=rgb24[out]")
@@ -686,6 +822,8 @@ def main():
     ap.add_argument("--template", default="MOCKUP.html")
     ap.add_argument("--res", action="append", help="resolution name from data.json (repeatable), e.g. 4k")
     ap.add_argument("--duration", type=float, help="override output.duration_seconds")
+    ap.add_argument("--cycles", type=int, help="playlist cycles; duration = cycles × media cycle")
+    ap.add_argument("--fade", type=float, help="override main_video.fade in seconds")
     ap.add_argument("--fps", type=float, help="override output.fps")
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 2))
     ap.add_argument("--check", action="store_true", help="validate and print loop report only")
@@ -701,11 +839,26 @@ def main():
     o = d["output"]
     if args.no_gpu:
         o["gpu"] = False
-    duration = args.duration if args.duration is not None else float(o["duration_seconds"])
+    if args.fade is not None:
+        d["main_video"]["fade"] = args.fade
+
+    cycles = args.cycles if args.cycles is not None else d["main_video"].get("cycles", 0)
+    try:
+        cycles = int(cycles)
+    except (TypeError, ValueError):
+        warnings.append(f"invalid main_video.cycles ({cycles!r}); using duration_seconds instead")
+        cycles = 0
+    if cycles < 0:
+        warnings.append("main_video.cycles cannot be negative; using duration_seconds instead")
+        cycles = 0
+    if cycles > 0 and args.duration is not None:
+        warnings.append("--duration is ignored when cycles is set")
+
+    duration_hint = args.duration if args.duration is not None else float(o["duration_seconds"])
     fps = args.fps if args.fps is not None else o["fps"]
     if isinstance(fps, float) and fps == int(fps):
         fps = int(fps)
-    finalize_media(d, duration, fps, warnings)
+    duration = finalize_media(d, duration_hint, fps, warnings, cycles=cycles)
 
     lines, loop_warns = loop_report(d, duration, fps)
     warnings += loop_warns

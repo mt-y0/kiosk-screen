@@ -20,6 +20,7 @@ Built for an **Electronics & Communications Engineering** department display (55
 - **True 2K & 4K @ 60 fps** — a fixed 1920×1080 canvas is scaled by Chromium, independent of your monitor.
 - **Fast** — identical "hold" frames are deduplicated, so a 40-second loop needs only a few hundred screenshots.
 - **Media playlists** — mix several videos and images in the centre frame, each with its own `dwell`; the old single-file setup still works.
+- **Crossfades + cycle-based duration** — fade between every media item (including the wrap back to the first); set `cycles` and the loop length follows the playlist instead of a stopwatch.
 - **Configurable empty states** — write your own "no announcements / no quotes / no media" messages in `data.json`.
 - **Real video in the frame** — ffmpeg composites the media track into a transparent hole in the overlay.
 - **GPU when available** — NVENC is detected automatically; otherwise it falls back to libx264/libx265.
@@ -79,7 +80,7 @@ The overlay is transparent where the video belongs. ffmpeg places the looping ma
 | [`media/`](media/) | **Assets** — `college.png` is the supplied college logo; add logos, staff photos and `main.mp4` here |
 | [`generator.py`](generator.py) | Orchestration — only change this for renderer/encoder behaviour |
 
-`data.json` sections: `output`, `branding`, `date`, `main_video`, `timetable`, `staff`, `announcements`, `quotes`, `footer`. Each carousel accepts `dwell`, `transition`, `effect` and `offset`. `main_video` takes either one `path` or an `items[]` playlist of videos/images with per-item `dwell`; `announcements`, `quotes` and `main_video` each have an `empty_text` message for when there is nothing to show. See [USAGE.md](USAGE.md) for copy-paste examples.
+`data.json` sections: `output`, `branding`, `date`, `main_video`, `timetable`, `staff`, `announcements`, `quotes`, `footer`. Each carousel accepts `dwell`, `transition`, `effect` and `offset`. `main_video` takes either one `path` or an `items[]` playlist of videos/images with per-item `dwell`, plus `fade`, `transition` and `cycles`; `announcements`, `quotes` and `main_video` each have an `empty_text` message for when there is nothing to show. See [USAGE.md](USAGE.md) for copy-paste examples.
 
 ---
 
@@ -87,8 +88,9 @@ The overlay is transparent where the video belongs. ffmpeg places the looping ma
 
 ```text
 python generator.py [--check] [--preview] [--still T] [--res 2k|4k]
-                    [--duration S] [--fps N] [--workers N] [--no-gpu]
-                    [--no-dedupe] [--keep-temp] [--data FILE] [--template FILE]
+                    [--duration S] [--cycles N] [--fade S] [--fps N]
+                    [--workers N] [--no-gpu] [--no-dedupe] [--keep-temp]
+                    [--data FILE] [--template FILE]
 ```
 
 | Option | Meaning |
@@ -98,6 +100,8 @@ python generator.py [--check] [--preview] [--still T] [--res 2k|4k]
 | `--still 12` | PNG still at `t=12s` |
 | `--res 4k` | Build only one resolution (repeatable) |
 | `--duration`, `--fps` | Override values from `data.json` |
+| `--cycles N` | Play the media playlist N times; duration becomes N × media cycle |
+| `--fade S` | Override `main_video.fade` (seconds) |
 | `--workers 4` | Parallel screenshot workers |
 | `--no-gpu` | Force CPU encoding even with an NVIDIA GPU |
 | `--no-dedupe` | Screenshot every frame (debugging) |
@@ -107,15 +111,19 @@ python generator.py [--check] [--preview] [--still T] [--res 2k|4k]
 
 ## 🔁 Seamless loops
 
-`duration_seconds` must be a multiple of every carousel cycle (`slide count × dwell`) and of the media cycle (`sum of item dwells`). `--check` prints the safe values:
+`duration_seconds` must be a multiple of every carousel cycle (`slide count × dwell`) and of the media cycle (`sum of item dwells`). Or set `main_video.cycles` / `--cycles`: the generator then computes duration as `cycles × media cycle` and keeps the other carousels in step. `--check` prints the safe values:
 
 ```text
-  tt      4 slides x 10s = 40s cycle  OK
-  staff   4 slides x 10s = 40s cycle  OK
-  quotes  4 slides x 10s = 40s cycle  OK
-  ann     2 slides x 20s = 40s cycle  OK
-  loop-safe durations: multiples of 40s  (40, 80, 120, ...)
+  tt      4 slides x 3.5s = 14s cycle  OK
+  staff   4 slides x 3.5s = 14s cycle  OK
+  quotes  4 slides x 3.5s = 14s cycle  OK
+  ann     2 slides x 7s = 14s cycle  OK
+  loop-safe durations: multiples of 14s  (14, 28, 42, ...)
+  media   2 items (video+image): 4s + 10s = 14s cycle, 2 cycle(s)  OK
+          fade 0.5s at every boundary, including the wrap to item #1
 ```
+
+With `main_video.fade` set, each transition finishes exactly on a dwell boundary; the final one fades from the last item back into the first at the loop point.
 
 ---
 
@@ -145,4 +153,4 @@ See the [troubleshooting table in USAGE.md](USAGE.md#8-troubleshooting) for Arab
 
 ## 📌 Status
 
-Template, data and generator are tested on Linux: `--check`, `--still`, and 2K/4K encodes produced the expected sizes and frame counts, with the loop seam verified at `t = 0, 40, 80`. `media/college.png` is the supplied college mark; the other content is still placeholder. See [AGENT.md](AGENT.md) for the full TODO list.
+Template, data and generator are tested on Linux: `--check`, `--still`, and 2K/4K encodes produced the expected sizes and frame counts, with the loop seam verified at `t = 0, 40, 80`. Crossfades and cycle-driven duration were tested with a 4s video + 10s picture, 0.5s fade, 2 cycles = 28s at 60 fps. `media/college.png` is the supplied college mark; the other content is still placeholder. See [AGENT.md](AGENT.md) for the full TODO list.
