@@ -168,6 +168,22 @@
     background:#08111f;border-top:1px solid var(--line)}
   footer span{display:flex;align-items:center;gap:8px}
   .ticker{color:var(--gold2)}
+
+  /* ---------- Music title card (shown briefly when a track starts) ---------- */
+  .music-title{position:absolute;z-index:30;display:flex;align-items:center;gap:14px;max-width:640px;
+    padding:12px 18px;border-radius:14px;background:rgba(8,17,31,.88);border:1px solid rgba(212,168,75,.45);
+    box-shadow:0 12px 34px rgba(0,0,0,.38);visibility:hidden;opacity:0;pointer-events:none}
+  .music-title[data-on="1"]{visibility:visible;opacity:1}
+  .music-title[data-pos="top-left"]{top:108px;left:36px}
+  .music-title[data-pos="top-right"]{top:108px;right:36px}
+  .music-title[data-pos="bottom-left"]{bottom:56px;left:36px}
+  .music-title[data-pos="bottom-right"]{bottom:56px;right:36px}
+  .music-title .mnote{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;
+    font-size:24px;color:#10213f;background:linear-gradient(135deg,var(--gold2),var(--gold))}
+  .music-title .mtext{display:flex;flex-direction:column;min-width:0}
+  .music-title small{font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--gold2)}
+  .music-title strong{font-size:24px;font-weight:600;line-height:1.25;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
 </style>
 {% endraw %}
 </head>
@@ -366,6 +382,13 @@
     <span class="ticker">{{ footer.center_text }}</span>
     <span>✉ {{ footer.email }} &nbsp;·&nbsp; ☎ {{ footer.phone }}</span>
   </footer>
+
+  <div id="music-title" class="music-title" data-on="0"
+       data-pos="{{ music.title_position|default('top-left') }}">
+    <span class="mnote">♪</span>
+    <span class="mtext"><small>{{ music.title_label|default('NOW PLAYING') }}</small>
+      <strong id="music-title-text"></strong></span>
+  </div>
 </div>
 
 <script>window.KIOSK = {{ kiosk_cfg | tojson }};</script>
@@ -384,6 +407,7 @@
    ===================================================================== */
 (function(){
   var CFG = window.KIOSK || {};
+  var music = CFG.music || {};
   var EASE = {
     inOut:function(x){return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;},
     linear:function(x){return x;},
@@ -451,11 +475,36 @@
     });
   }
 
+  /* Music title card. Same dwell list the encoder uses for the audio tracks; hidden
+     frames share one signature so dedupe does not freeze a visible title. */
+  function musicState(t){
+    var dwells = music.dwells || [], n = dwells.length;
+    if(!music.active || !music.show_title || !n) return {i:-1,on:false};
+    var cycle = 0;
+    for(var k=0;k<n;k++) cycle += dwells[k];
+    if(cycle <= 0) return {i:-1,on:false};
+    var tt = (((t % cycle) + cycle) % cycle), i = 0, acc = 0;
+    while(i < n-1 && tt >= acc + dwells[i] - 1e-7){ acc += dwells[i]; i++; }
+    var on = (tt - acc) < (music.title_duration || 0) - 1e-9;
+    return on ? {i:i,on:true} : {i:-1,on:false};
+  }
+
+  function applyMusic(t){
+    var el = document.getElementById('music-title');
+    if(!el) return;
+    var s = musicState(t);
+    if(s.i < 0){ el.setAttribute('data-on','0'); return; }
+    var text = document.getElementById('music-title-text');
+    if(text) text.textContent = (music.titles && music.titles[s.i]) || '';
+    el.setAttribute('data-on','1');
+  }
+
   var kiosk = window.kiosk = {
     ready:false, sigExtra:[],
     onTime:function(fn){ hooks.push(fn); },
     setTime:function(t){
       for(var name in groups) apply(groups[name],t);
+      applyMusic(t);
       hooks.forEach(function(fn){fn(t);});
     },
     signature:function(t){
@@ -464,6 +513,8 @@
         var s = state(groups[name],t), moving = s.atEnd ? s.outT : s.inT;
         parts.push(name+':'+s.i+':'+(moving?Math.round(s.local*1000):'h'));
       });
+      var ms = musicState(t);
+      parts.push('music:'+ms.i+':'+(ms.on?'1':'0'));
       kiosk.sigExtra.forEach(function(fn){parts.push(String(fn(t)));});
       return parts.join('|');
     },

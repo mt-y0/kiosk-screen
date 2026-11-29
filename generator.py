@@ -50,9 +50,13 @@ DEFAULTS = {
         "path": "", "items": [], "dwell": None,
         "cycles": 0, "fade": 0.0, "transition": "fade",
         "badge": "NOW PLAYING", "category": "", "title": "", "description": "",
-        "fit": "cover", "audio": False,
+        "fit": "cover", "audio": True,
         "empty_badge": "STANDBY", "empty_text": "No media available at the moment.",
         "empty_description": "",
+    },
+    "music": {
+        "path": "", "items": [], "title_duration": 2.0, "title_position": "top-left",
+        "show_title": True, "title_label": "NOW PLAYING",
     },
     "timetable": {"title": "Weekly Timetable", "subtitle": "", "dwell": 8, "transition": 0.6,
                   "effect": "slide", "offset": 0, "stages": []},
@@ -70,6 +74,9 @@ DEFAULTS = {
 TITLE_WORDS = {"dr", "prof", "professor", "mr", "mrs", "ms", "eng", "assoc", "asst", "assist"}
 VIDEO_SUFFIXES = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".ogv"}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"}
+AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".oga", ".opus",
+                  ".aiff", ".aif", ".wma"}
+TITLE_POSITIONS = {"top-left", "top-right", "bottom-left", "bottom-right"}
 
 
 # ----------------------------------------------------------------------------- progress
@@ -198,7 +205,7 @@ def normalize_media(mv: dict, base: Path, warnings: list) -> list:
             "title": entry.get("title", mv.get("title", "")),
             "description": entry.get("description", mv.get("description", "")),
             "fit": fit,
-            "audio": bool(entry.get("audio", mv.get("audio", False))) and kind == "video",
+            "audio": bool(entry.get("audio", mv.get("audio", True))) and kind == "video",
         })
 
     if not items:
@@ -209,6 +216,51 @@ def normalize_media(mv: dict, base: Path, warnings: list) -> list:
             "title": mv.get("empty_text", ""), "description": mv.get("empty_description", ""),
             "fit": "cover", "audio": False,
         }]
+    return items
+
+
+def normalize_music(music: dict, base: Path, warnings: list) -> list:
+    """Turn the music section into ordered audio items.
+
+    A `dwell` of None means "use the file's own duration"; finalize_music() probes it
+    once the frame rate is known. Music is only mixed into the output when there is no
+    video in the main media playlist.
+    """
+    raw = music.get("items")
+    if not isinstance(raw, list):
+        raw = []
+    if not raw and music.get("path"):
+        raw = [{"path": music["path"], "title": music.get("title", "")}]
+    items = []
+    for index, entry in enumerate(raw, start=1):
+        if not isinstance(entry, dict):
+            warnings.append(f"music.items[{index - 1}] is not an object; skipped")
+            continue
+        name = str(entry.get("path") or "").strip()
+        if not name:
+            warnings.append(f"music.items[{index - 1}] has no path; skipped")
+            continue
+        path = resolve_path(base, name)
+        if not path.exists():
+            warnings.append(f"music file not found: {path} (item skipped)")
+            continue
+        if path.suffix.lower() not in AUDIO_SUFFIXES:
+            warnings.append(f"music file has an unusual extension: {name}; ffmpeg will try to read it")
+        dwell = entry.get("dwell")
+        try:
+            dwell = None if dwell is None or dwell == "" else float(dwell)
+        except (TypeError, ValueError):
+            warnings.append(f"invalid dwell for music item {index}; using the file duration")
+            dwell = None
+        if dwell is not None and dwell <= 0:
+            warnings.append(f"dwell for music item {index} must be positive; using the file duration")
+            dwell = None
+        items.append({
+            "path": name,
+            "title": str(entry.get("title") or path.stem),
+            "dwell": dwell,
+            "_path": path.resolve(),
+        })
     return items
 
 
@@ -249,6 +301,11 @@ def finalize_media(d: dict, duration_hint: float, fps, warnings: list, cycles: i
         it["dwell"] = max(frame, snap_seconds(it["dwell"], fps, warnings, "media dwell"))
     d["has_media"] = bool(real)
     d["media_cycle"] = sum(it["dwell"] for it in items)
+    for it in real:
+        if it["type"] == "video" and it["audio"]:
+            it["_has_audio"] = probe_has_audio(it["_path"])
+            if not it["_has_audio"]:
+                warnings.append(f"video {it['path']} has no audio stream; its slot will be silent")
 
     fade = snap_seconds(d["main_video"].get("fade", 0), fps, warnings, "main_video.fade")
     if len(real) < 2:
@@ -281,11 +338,84 @@ def finalize_media(d: dict, duration_hint: float, fps, warnings: list, cycles: i
     return duration
 
 
+def finalize_music(d: dict, fps, warnings: list) -> None:
+    """Resolve music track dwells, title-card settings, and whether music is used.
+
+    Any video in the main media playlist wins: music is ignored so the video's own
+    audio is heard. With images only (or no media), the music tracks cycle silently
+    into the output and the per-track title card is shown at the start of each track.
+    """
+    m = d["music"]
+    items = d.get("_music_items", [])
+    has_video = any(it["type"] == "video" for it in d["media"])
+
+    if has_video:
+        if items:
+            warnings.append("music disabled: main media contains a video, so the video's audio is used")
+        m.update({
+            "active": False, "items": [], "dwells": [], "titles": [], "cycle": 0.0,
+            "show_title": False, "title_duration": 0.0, "title_position": "top-left",
+            "title_label": str(m.get("title_label", "NOW PLAYING")),
+        })
+        d["music_cycle"] = 0.0
+        return
+
+    if not items:
+        m.update({
+            "active": False, "items": [], "dwells": [], "titles": [], "cycle": 0.0,
+            "show_title": False, "title_duration": 0.0, "title_position": "top-left",
+            "title_label": str(m.get("title_label", "NOW PLAYING")),
+        })
+        d["music_cycle"] = 0.0
+        return
+
+    frame = 1.0 / float(fps)
+    for it in items:
+        if it["dwell"] is None:
+            probed = probe_duration(it["_path"])
+            if not probed or probed <= 0:
+                warnings.append(f"cannot probe music duration for {it['path']}; using 8s")
+                probed = 8.0
+            it["dwell"] = probed
+        it["dwell"] = max(frame, snap_seconds(it["dwell"], fps, warnings, "music dwell"))
+
+    show_title = bool(m.get("show_title", True))
+    pos = re.sub(r"[\s_]+", "-", str(m.get("title_position", "top-left")).strip().lower())
+    if pos not in TITLE_POSITIONS:
+        warnings.append(f"music.title_position '{pos}' is invalid; using top-left")
+        pos = "top-left"
+    title_duration = snap_seconds(m.get("title_duration", 2), fps, warnings, "music.title_duration")
+    shortest = min(it["dwell"] for it in items)
+    if show_title and title_duration > shortest:
+        warnings.append(f"music.title_duration ({title_duration:g}s) is longer than the shortest "
+                        f"track ({shortest:g}s); clamping it")
+        title_duration = shortest
+    if show_title and title_duration <= 0:
+        warnings.append("music.title_duration is 0; the title card is disabled")
+        show_title = False
+
+    m.update({
+        "active": True,
+        "items": [{"path": it["path"], "title": it["title"], "dwell": it["dwell"]} for it in items],
+        "dwells": [it["dwell"] for it in items],
+        "titles": [it["title"] for it in items],
+        "cycle": sum(it["dwell"] for it in items),
+        "show_title": show_title,
+        "title_duration": title_duration,
+        "title_position": pos,
+        "title_label": str(m.get("title_label", "NOW PLAYING")),
+    })
+    d["music_cycle"] = m["cycle"]
+
+
 def load_data(path: Path, warnings: list) -> dict:
     raw = json.loads(path.read_text(encoding="utf-8"))
     d = deep_merge(DEFAULTS, raw)
     if "resolutions" in raw.get("output", {}):          # replace, don't merge
         d["output"]["resolutions"] = raw["output"]["resolutions"]
+    if not isinstance(d.get("music"), dict):
+        warnings.append("music section must be an object; using defaults")
+        d["music"] = copy.deepcopy(DEFAULTS["music"])
     base = path.parent
     d["_base"] = base
 
@@ -304,6 +434,7 @@ def load_data(path: Path, warnings: list) -> dict:
 
     d["media"] = normalize_media(d["main_video"], base, warnings)
     d["has_media"] = any(it["type"] in ("video", "image") for it in d["media"])
+    d["_music_items"] = normalize_music(d["music"], base, warnings)
 
     for st in d["timetable"]["stages"]:
         if len(st.get("rows", [])) > 4:
@@ -353,6 +484,16 @@ def probe_duration(path: Path):
         return float(r.stdout.strip())
     except Exception:
         return None
+
+
+def probe_has_audio(path: Path) -> bool:
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a",
+                            "-show_entries", "stream=index", "-of", "csv=p=0", str(path)],
+                           capture_output=True, text=True)
+        return bool(r.stdout.strip())
+    except Exception:
+        return False
 
 
 def loop_report(d: dict, duration: float, fps) -> tuple[list, list]:
@@ -407,6 +548,26 @@ def loop_report(d: dict, duration: float, fps) -> tuple[list, list]:
             if fade == 0 and abs(ratio - round(ratio)) > 0.02:
                 warns.append(f"media item #{index} ({vd:g}s video) does not fit its "
                              f"{slot:g}s slot a whole number of times: it will be cut")
+
+    music = d.get("music", {})
+    if music.get("active"):
+        cycle = float(music["cycle"])
+        dwells = " + ".join(f"{v:g}s" for v in music["dwells"])
+        ok = cycle > 0 and abs(duration / cycle - round(duration / cycle)) <= 1e-6
+        n_cycles = int(round(duration / cycle)) if ok else 0
+        suffix = f", {n_cycles} cycle(s)" if n_cycles else ""
+        lines.append(f"  music   {len(music['dwells'])} tracks: {dwells} = {cycle:g}s cycle"
+                     f"{suffix}  {'OK' if ok else 'NOT a divisor of duration'}")
+        if not ok:
+            warns.append(f"duration {duration:g}s is not a multiple of the music cycle ({cycle:g}s): "
+                         "the last track will be cut at the loop seam")
+        if music.get("show_title"):
+            lines.append(f"          '{music.get('title_label', 'NOW PLAYING')}' title for "
+                         f"{music['title_duration']:g}s at {music['title_position']} on each track")
+    elif d.get("_music_items"):
+        lines.append("  music   disabled (main media has a video; video audio is used)")
+    else:
+        lines.append("  music   none")
     return lines, warns
 
 
@@ -417,7 +578,19 @@ def render_html(d: dict, preview: bool, template: str, out_path: Path, duration:
     env = Environment(loader=FileSystemLoader(str(ROOT)), autoescape=select_autoescape(["html", "xml"]),
                       trim_blocks=True, lstrip_blocks=True)
     ctx = {k: v for k, v in d.items() if not k.startswith("_")}
-    ctx["kiosk_cfg"] = {"preview": preview, "duration": duration, "fps": float(fps), "carousels": d["carousels"]}
+    m = d.get("music", {})
+    ctx["kiosk_cfg"] = {
+        "preview": preview, "duration": duration, "fps": float(fps), "carousels": d["carousels"],
+        "music": {
+            "active": bool(m.get("active")),
+            "show_title": bool(m.get("show_title")),
+            "title_duration": float(m.get("title_duration", 0)),
+            "title_position": str(m.get("title_position", "top-left")),
+            "title_label": str(m.get("title_label", "NOW PLAYING")),
+            "titles": list(m.get("titles", [])),
+            "dwells": list(m.get("dwells", [])),
+        },
+    }
     html = env.get_template(template).render(preview=preview, **ctx)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8")
@@ -572,7 +745,7 @@ def media_fit_filter(w: int, h: int, fit: str) -> str:
 
 def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dict,
            out_path: Path, still: bool, t: float = 0.0):
-    """Composite the media playlist under the transparent overlay, then encode."""
+    """Composite media/music under the transparent overlay, then encode."""
     o = d["output"]
     fps_f = float(fps)
     s = W / DESIGN_W
@@ -584,6 +757,9 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
     w, h = even(x1 - x0), even(y1 - y0)
 
     media = [it for it in d["media"] if it["type"] in ("video", "image") and it.get("_path")]
+    music_items = list(d.get("_music_items", [])) if d.get("music", {}).get("active") else []
+    video_audio = bool(media and any(it["audio"] and it["type"] == "video" for it in media))
+    music_audio = bool(music_items)
     fade = float(d.get("media_fade", 0.0))
     effect = d.get("media_transition", "fade") or "fade"
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1"]
@@ -592,7 +768,10 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
             cmd += ["-stream_loop", "-1", "-i", str(it["_path"])]
         else:
             cmd += ["-loop", "1", "-framerate", str(fps_f), "-i", str(it["_path"])]
-    seq_input = len(media)
+    music_start = len(media)
+    for it in music_items:
+        cmd += ["-stream_loop", "-1", "-i", str(it["_path"])]
+    seq_input = music_start + len(music_items)
     cmd += ["-framerate", str(fps_f), "-i", str(seq_dir / "%06d.png")]
 
     chains = []
@@ -656,25 +835,44 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
         chains.append(f"[bg][{seq_input}:v]overlay=0:0:format=auto:shortest=1[o]")
 
     audio_inputs = 0
-    audio = bool(media and any(it["audio"] for it in media) and not still)
+    audio = (video_audio or music_audio) and not still
 
-    def audio_source(index: int, duration: float) -> str:
-        nonlocal audio_inputs
-        it = media[index]
-        if it["audio"] and it["type"] == "video":
-            return f"[{index}:a]"
+    def silent_source(duration: float) -> str:
+        nonlocal audio_inputs, cmd
         cmd += ["-f", "lavfi", "-t", f"{duration:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
         src = f"[{seq_input + 1 + audio_inputs}:a]"
         audio_inputs += 1
         return src
 
-    if audio:
+    if audio and video_audio:
+        # Video items own the soundtrack. Music is disabled in finalize_music() whenever
+        # a video exists; image slots get generated silence so the timeline keeps its shape.
         fade_audio = fade > 0 and len(media) > 1
+        video_pads = {}
+        for idx, it in enumerate(media):
+            if it["type"] != "video" or not it["audio"] or not it.get("_has_audio", True):
+                continue
+            count = repeats * (2 if fade_audio and idx == 0 else 1)
+            if count <= 1:
+                video_pads[idx] = [f"[{idx}:a]"]
+            else:
+                labels = [f"va{idx}_{k}" for k in range(count)]
+                chains.append(f"[{idx}:a]asplit={count}" + "".join(f"[{lbl}]" for lbl in labels))
+                video_pads[idx] = [f"[{lbl}]" for lbl in labels]
+        video_next = {idx: 0 for idx in video_pads}
+
+        def video_audio_source(index: int, duration: float) -> str:
+            if index in video_pads:
+                pad = video_pads[index][video_next[index]]
+                video_next[index] += 1
+                return pad
+            return silent_source(duration)
+
         for rep in range(repeats):
             audio_segments = []
             for idx, it in enumerate(media):
                 seg_dur = it["dwell"] if (fade_audio and idx == 0) else it["dwell"] + fade
-                src = audio_source(idx, seg_dur)
+                src = video_audio_source(idx, seg_dur)
                 filt = (f"atrim=duration={seg_dur:.6f},asetpts=PTS-STARTPTS,"
                         f"aformat=sample_rates=48000:channel_layouts=stereo")
                 if fade_audio:
@@ -693,7 +891,7 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
 
             if fade_audio:
                 wrap_delay = d["media_cycle"] - fade
-                wrap_src = audio_source(0, fade)
+                wrap_src = video_audio_source(0, fade)
                 chains.append(
                     f"{wrap_src}atrim=duration={fade:.6f},asetpts=PTS-STARTPTS,"
                     f"aformat=sample_rates=48000:channel_layouts=stereo,"
@@ -712,6 +910,38 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
                           + f"concat=n={repeats}:v=0:a=1[a]")
         else:
             chains.append("[a0]anull[a]")
+
+    elif audio and music_audio:
+        # No video: cycle the music tracks to cover the whole loop. Each track owns
+        # one fixed slot; the title card in the overlay is driven by the same dwells.
+        cycle = float(d["music"]["cycle"])
+        music_repeats = min(200, max(1, math.ceil((n_frames / fps_f) / cycle - 1e-9)))
+        pads = {}
+        for idx in range(len(music_items)):
+            src = f"[{music_start + idx}:a]"
+            if music_repeats <= 1:
+                pads[idx] = [src]
+            else:
+                labels = [f"ms{idx}_{k}" for k in range(music_repeats)]
+                chains.append(f"{src}asplit={music_repeats}" + "".join(f"[{lbl}]" for lbl in labels))
+                pads[idx] = [f"[{lbl}]" for lbl in labels]
+
+        for rep in range(music_repeats):
+            segments = []
+            for idx, it in enumerate(music_items):
+                label = f"u{rep}_{idx}"
+                chains.append(
+                    f"{pads[idx][rep]}atrim=duration={it['dwell']:.6f},asetpts=PTS-STARTPTS,"
+                    f"aformat=sample_rates=48000:channel_layouts=stereo[{label}]"
+                )
+                segments.append(label)
+            chains.append("".join(f"[{s}]" for s in segments)
+                          + f"concat=n={len(segments)}:v=0:a=1[u{rep}]")
+        if music_repeats > 1:
+            chains.append("".join(f"[u{r}]" for r in range(music_repeats))
+                          + f"concat=n={music_repeats}:v=0:a=1[a]")
+        else:
+            chains.append("[u0]anull[a]")
 
     if still:
         chains.append("[o]format=rgb24[out]")
@@ -859,6 +1089,7 @@ def main():
     if isinstance(fps, float) and fps == int(fps):
         fps = int(fps)
     duration = finalize_media(d, duration_hint, fps, warnings, cycles=cycles)
+    finalize_music(d, fps, warnings)
 
     lines, loop_warns = loop_report(d, duration, fps)
     warnings += loop_warns

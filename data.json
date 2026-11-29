@@ -39,10 +39,18 @@
     "title": "Introducing Our Department",
     "description": "A short overview of programs and facilities",
     "fit": "cover",
-    "audio": false,
+    "audio": true,
     "empty_badge": "STANDBY",
     "empty_text": "No media available at the moment. Please check back later.",
     "empty_description": "Add a video or image to main_video in data.json."
+  },
+
+  "music": {
+    "items": [],
+    "title_duration": 2,
+    "title_position": "top-left",
+    "show_title": true,
+    "title_label": "NOW PLAYING"
   },
 
   "timetable": {

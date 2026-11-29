@@ -21,6 +21,7 @@ Built for an **Electronics & Communications Engineering** department display (55
 - **Fast** — identical "hold" frames are deduplicated, so a 40-second loop needs only a few hundred screenshots.
 - **Media playlists** — mix several videos and images in the centre frame, each with its own `dwell`; the old single-file setup still works.
 - **Crossfades + cycle-based duration** — fade between every media item (including the wrap back to the first); set `cycles` and the loop length follows the playlist instead of a stopwatch.
+- **Cycling background music** — add named audio tracks that repeat with their own dwells and show a short title card in a chosen corner; automatically disabled when the main media contains a video, so the video's own sound wins.
 - **Configurable empty states** — write your own "no announcements / no quotes / no media" messages in `data.json`.
 - **Real video in the frame** — ffmpeg composites the media track into a transparent hole in the overlay.
 - **GPU when available** — NVENC is detected automatically; otherwise it falls back to libx264/libx265.
@@ -67,7 +68,7 @@ flowchart LR
     H --> J["output/kiosk_4k.mp4"]
 ```
 
-The overlay is transparent where the video belongs. ffmpeg places the looping main video *under* it, then encodes with bt709 colour and `+faststart` for USB players.
+The overlay is transparent where the video belongs. ffmpeg places the looping main video *under* it, then encodes with bt709 colour and `+faststart` for USB players. If the playlist has no video, ffmpeg mixes the cycling music tracks into the audio stream instead; the overlay shows each track's title briefly via `kiosk.setTime(t)`.
 
 ---
 
@@ -77,10 +78,10 @@ The overlay is transparent where the video belongs. ffmpeg places the looping ma
 | --- | --- |
 | [`data.json`](data.json) | **Content and timings** — branding, date, timetable, staff, announcements, quotes, footer, video, output |
 | [`MOCKUP.html`](MOCKUP.html) | **Look and effects** — HTML, CSS and the tiny carousel engine |
-| [`media/`](media/) | **Assets** — `college.png` is the supplied college logo; add logos, staff photos and `main.mp4` here |
+| [`media/`](media/) | **Assets** — `college.png` is the supplied college logo; add logos, staff photos, `main.mp4` and music files here |
 | [`generator.py`](generator.py) | Orchestration — only change this for renderer/encoder behaviour |
 
-`data.json` sections: `output`, `branding`, `date`, `main_video`, `timetable`, `staff`, `announcements`, `quotes`, `footer`. Each carousel accepts `dwell`, `transition`, `effect` and `offset`. `main_video` takes either one `path` or an `items[]` playlist of videos/images with per-item `dwell`, plus `fade`, `transition` and `cycles`; `announcements`, `quotes` and `main_video` each have an `empty_text` message for when there is nothing to show. See [USAGE.md](USAGE.md) for copy-paste examples.
+`data.json` sections: `output`, `branding`, `date`, `main_video`, `music`, `timetable`, `staff`, `announcements`, `quotes`, `footer`. Each carousel accepts `dwell`, `transition`, `effect` and `offset`. `main_video` takes either one `path` or an `items[]` playlist of videos/images with per-item `dwell`, plus `fade`, `transition` and `cycles`; `announcements`, `quotes` and `main_video` each have an `empty_text` message for when there is nothing to show. `music.items[]` holds named audio tracks with optional per-track `dwell`; `title_duration`, `title_position` and `show_title` control the on-screen name card. See [USAGE.md](USAGE.md) for copy-paste examples.
 
 ---
 
@@ -111,7 +112,7 @@ python generator.py [--check] [--preview] [--still T] [--res 2k|4k]
 
 ## 🔁 Seamless loops
 
-`duration_seconds` must be a multiple of every carousel cycle (`slide count × dwell`) and of the media cycle (`sum of item dwells`). Or set `main_video.cycles` / `--cycles`: the generator then computes duration as `cycles × media cycle` and keeps the other carousels in step. `--check` prints the safe values:
+`duration_seconds` must be a multiple of every carousel cycle (`slide count × dwell`), of the media cycle (`sum of item dwells`) and, when music is active, of the music cycle (`sum of track dwells`). Or set `main_video.cycles` / `--cycles`: the generator then computes duration as `cycles × media cycle` and keeps the other carousels in step. `--check` prints the safe values:
 
 ```text
   tt      4 slides x 3.5s = 14s cycle  OK
@@ -121,9 +122,11 @@ python generator.py [--check] [--preview] [--still T] [--res 2k|4k]
   loop-safe durations: multiples of 14s  (14, 28, 42, ...)
   media   2 items (video+image): 4s + 10s = 14s cycle, 2 cycle(s)  OK
           fade 0.5s at every boundary, including the wrap to item #1
+  music   2 tracks: 4s + 5s = 9s cycle  OK
+          'NOW PLAYING' title for 2s at top-left on each track
 ```
 
-With `main_video.fade` set, each transition finishes exactly on a dwell boundary; the final one fades from the last item back into the first at the loop point.
+With `main_video.fade` set, each transition finishes exactly on a dwell boundary; the final one fades from the last item back into the first at the loop point. Music uses the same cycle idea: each track owns a slot, and the title card appears only for the first `title_duration` seconds of that slot.
 
 ---
 
@@ -153,4 +156,4 @@ See the [troubleshooting table in USAGE.md](USAGE.md#8-troubleshooting) for Arab
 
 ## 📌 Status
 
-Template, data and generator are tested on Linux: `--check`, `--still`, and 2K/4K encodes produced the expected sizes and frame counts, with the loop seam verified at `t = 0, 40, 80`. Crossfades and cycle-driven duration were tested with a 4s video + 10s picture, 0.5s fade, 2 cycles = 28s at 60 fps. `media/college.png` is the supplied college mark; the other content is still placeholder. See [AGENT.md](AGENT.md) for the full TODO list.
+Template, data and generator are tested on Linux: `--check`, `--still`, and 2K/4K encodes produced the expected sizes and frame counts, with the loop seam verified at `t = 0, 40, 80`. Crossfades and cycle-driven duration were tested with a 4s video + 10s picture, 0.5s fade, 2 cycles = 28s at 60 fps. Cycling music was tested with two audio tracks (4s + 5s, titles at top-right for 2s) in an image-only 18s loop: full 2K/60 fps output, AAC audio switching at 4s/9s and repeating, and title card visible only for the first 2s of each track. Video priority was tested with an 880 Hz video + image and the same music config: the output used the video sound and ignored the music. `media/college.png` is the supplied college mark; the other content is still placeholder. See [AGENT.md](AGENT.md) for the full TODO list.

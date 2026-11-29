@@ -6,6 +6,8 @@ Put your media here and point to it from data.json (paths are relative to data.j
   staff1.jpg ...   lecturer photos (portrait, about 3:4)
   intro.mp4        first clip for the main media playlist
   campus.jpg       still image for the main media playlist
+  morning.mp3      background music track (only used when the main media has no video)
+  campus.mp3       second background music track
 
 The centre window can show one file ("main_video": {"path": "media/intro.mp4"}) or a playlist:
 
@@ -25,3 +27,20 @@ items (including the last one back to the first at the loop seam) without adding
 `cycles` sets the loop length to cycles × sum(dwells); leave it 0 to use output.duration_seconds instead.
 If a file is missing it is warned and skipped. If nothing usable remains, empty_text is shown instead.
 Logos/photos without files fall back to placeholder emblems / initials.
+
+Music tracks are listed separately and cycle through their own slots:
+
+  "music": {
+    "items": [
+      {"path": "media/morning.mp3", "title": "Morning Ambient", "dwell": 30},
+      {"path": "media/campus.mp3", "title": "Campus Sunrise", "dwell": 45}
+    ],
+    "title_duration": 2,
+    "title_position": "top-right",
+    "show_title": true,
+    "title_label": "NOW PLAYING"
+  }
+
+Leave out `dwell` to use the file's own duration. The title appears at the start of each track for
+`title_duration` seconds in the chosen corner (`top-left`, `top-right`, `bottom-left`, `bottom-right`).
+Music is ignored whenever the main media playlist contains a video — the video's own sound is used.
