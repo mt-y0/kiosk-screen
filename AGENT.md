@@ -72,7 +72,7 @@ Missing keys fall back to defaults inside `generator.py` (`DEFAULTS`). Media pat
 
 | Section | Keys |
 |---|---|
-| `output` | `dir`, `basename`, `fps`, `duration_seconds`, `resolutions` (`{"2k":[2560,1440],"4k":[3840,2160]}`), `codec` (`h264`/`h265`), `crf`, `preset` |
+| `output` | `dir`, `basename`, `fps`, `duration_seconds`, `resolutions` (`{"2k":[2560,1440],"4k":[3840,2160]}`), `codec` (`h264`/`h265`), `crf`, `preset`, `gpu` (default `true`; NVENC when available, else CPU fallback) |
 | `branding` | `university_name`, `college_name`, `department_name`, `department_name_ar`, `university_logo`, `department_logo` |
 | `date` | `mode` (`auto` = date when generating, or `fixed`), `weekday_format`, `date_format` (strftime), `weekday`, `text` (used when fixed) |
 | `main_video` | `path`, `badge`, `category`, `title`, `description`, `fit` (`cover`/`contain`), `audio` (bool) |
@@ -125,7 +125,12 @@ python3 generator.py --still 12        # PNG still at t=12s (all resolutions or 
 python3 generator.py                   # full build: 2K + 4K MP4
 python3 generator.py --res 4k --duration 80 --fps 30 --workers 4
 python3 generator.py --no-dedupe --keep-temp
+python3 generator.py --no-gpu                   # force libx264/libx265 even with a GPU
 ```
+
+Rendering and encoding print live progress bars. With `output.gpu: true` (default) the encoder is
+`h264_nvenc` / `hevc_nvenc` when an NVIDIA GPU and ffmpeg's NVENC encoder are present; otherwise it
+falls back to `libx264` / `libx265`.
 
 Browser: Playwright's Chromium is used first; if it isn't installed the generator falls back to a system
 `google-chrome`/`chromium` on PATH, or the executable in the `KIOSK_CHROME` environment variable.

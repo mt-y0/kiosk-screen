@@ -115,8 +115,11 @@ python generator.py [options]
 | `--fps 30` | Override frame rate |
 | `--workers 4` | Parallel screenshot workers |
 | `--no-dedupe` | Screenshot every frame (slow, useful for debugging effects) |
+| `--no-gpu` | Force CPU encoding even when an NVIDIA GPU is available |
 | `--keep-temp` | Keep `build/tmp_*` frame sequences |
 | `--data`, `--template` | Use an alternate data file or Jinja template |
+
+Rendering and encoding show live in-place progress bars. Encoding automatically uses **NVENC** when an NVIDIA GPU and the matching encoder are available, and falls back to `libx264` / `libx265` otherwise. Set `"gpu": false` in `output` to disable this permanently.
 
 Examples:
 

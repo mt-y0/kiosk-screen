@@ -2,12 +2,13 @@
   "output": {
     "dir": "output",
     "basename": "kiosk",
-    "fps": 30,
+    "fps": 60,
     "duration_seconds": 40,
     "resolutions": { "2k": [2560, 1440], "4k": [3840, 2160] },
     "codec": "h264",
     "crf": 18,
-    "preset": "medium"
+    "preset": "medium",
+    "gpu": true
   },
 
   "branding": {

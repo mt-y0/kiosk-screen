@@ -21,10 +21,12 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from fractions import Fraction
+from multiprocessing import Value
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -34,7 +36,7 @@ DEFAULTS = {
     "output": {
         "dir": "output", "basename": "kiosk", "fps": 30, "duration_seconds": 40,
         "resolutions": {"2k": [2560, 1440], "4k": [3840, 2160]},
-        "codec": "h264", "crf": 18, "preset": "medium",
+        "codec": "h264", "crf": 18, "preset": "medium", "gpu": True,
     },
     "branding": {
         "university_name": "University Name", "college_name": "College of Engineering",
@@ -58,6 +60,34 @@ DEFAULTS = {
 }
 
 TITLE_WORDS = {"dr", "prof", "professor", "mr", "mrs", "ms", "eng", "assoc", "asst", "assist"}
+
+
+# ----------------------------------------------------------------------------- progress
+
+class ProgressBar:
+    """Small in-place terminal bar that works for both render and encode steps."""
+
+    def __init__(self, label: str, total: int, width: int = 32):
+        self.label = label
+        self.total = max(1, int(total))
+        self.width = width
+        self.last = -1
+
+    def draw(self, value: int) -> None:
+        value = min(self.total, max(0, int(value)))
+        if value == self.last:
+            return
+        self.last = value
+        frac = value / self.total
+        filled = int(self.width * frac)
+        bar = "█" * filled + "░" * (self.width - filled)
+        sys.stdout.write(f"\r    {self.label}: [{bar}] {value}/{self.total} ({frac * 100:5.1f}%)")
+        sys.stdout.flush()
+
+    def finish(self) -> None:
+        self.draw(self.total)
+        sys.stdout.write("\n")
+        sys.stdout.flush()
 
 
 # ----------------------------------------------------------------------------- data
@@ -271,6 +301,14 @@ def probe(html_url: str, times: list, dedupe: bool):
     return rect, sigs
 
 
+_PROGRESS = None
+
+
+def _init_progress(counter) -> None:
+    global _PROGRESS
+    _PROGRESS = counter
+
+
 def _worker(args):
     html_url, scale, jobs, out_dir = args
     from playwright.sync_api import sync_playwright
@@ -279,6 +317,9 @@ def _worker(args):
         for sid, t in jobs:
             page.evaluate("t => window.kiosk.setTime(t)", t)
             page.screenshot(path=str(Path(out_dir) / f"{sid:06d}.png"), omit_background=True, type="png")
+            if _PROGRESS is not None:
+                with _PROGRESS.get_lock():
+                    _PROGRESS.value += 1
         browser.close()
     return len(jobs)
 
@@ -288,14 +329,36 @@ def render_unique(html_url: str, scale: float, jobs: list, out_dir: Path, worker
     workers = max(1, min(workers, len(jobs)))
     chunks = [jobs[i::workers] for i in range(workers)]
     args = [(html_url, scale, ch, str(out_dir)) for ch in chunks if ch]
-    done = 0
+
+    counter = Value("i", 0)
+    bar = ProgressBar("rendering", len(jobs))
+    stop = threading.Event()
+
+    def monitor():
+        while not stop.wait(0.15):
+            bar.draw(counter.value)
+
     t0 = time.time()
     if len(args) == 1:
+        _init_progress(counter)
+        bar.draw(0)
         _worker(args[0])
+        bar.draw(counter.value)
     else:
-        with ProcessPoolExecutor(max_workers=len(args)) as ex:
-            for n in ex.map(_worker, args):
-                done += n
+        watcher = threading.Thread(target=monitor, daemon=True)
+        watcher.start()
+        try:
+            with ProcessPoolExecutor(
+                max_workers=len(args), initializer=_init_progress, initargs=(counter,)
+            ) as ex:
+                futures = [ex.submit(_worker, a) for a in args]
+                for future in as_completed(futures):
+                    future.result()  # surface worker errors
+        finally:
+            stop.set()
+            watcher.join(timeout=1)
+            bar.draw(counter.value)
+    bar.finish()
     print(f"    rendered {len(jobs)} unique frame(s) in {time.time() - t0:.1f}s")
 
 
@@ -303,6 +366,38 @@ def render_unique(html_url: str, scale: float, jobs: list, out_dir: Path, worker
 
 def even(n: int) -> int:
     return n - (n % 2)
+
+
+def ffmpeg_encoders() -> set:
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True
+        )
+        return {
+            parts[1]
+            for line in result.stdout.splitlines()
+            if len((parts := line.split())) >= 2
+        }
+    except Exception:
+        return set()
+
+
+def nvidia_gpu() -> bool:
+    if shutil.which("nvidia-smi"):
+        result = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True)
+        if result.returncode == 0 and "GPU" in result.stdout:
+            return True
+    return Path("/dev/nvidia0").exists()
+
+
+def choose_video_encoder(o: dict) -> tuple[str, bool]:
+    """Prefer NVENC when a GPU and the codec are available; else fall back cleanly."""
+    want_h265 = o.get("codec", "h264") == "h265"
+    if o.get("gpu", True) and nvidia_gpu():
+        name = "hevc_nvenc" if want_h265 else "h264_nvenc"
+        if name in ffmpeg_encoders():
+            return name, True
+    return ("libx265" if want_h265 else "libx264"), False
 
 
 def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dict, out_path: Path, still: bool):
@@ -317,7 +412,7 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
     y1 = min(H, int(math.ceil((rect["y"] + rect["h"]) * s)) + bleed)
     w, h = even(x1 - x0), even(y1 - y0)
 
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1"]
     if vpath:
         cmd += ["-stream_loop", "-1", "-i", str(vpath)]
     cmd += ["-framerate", str(fps), "-i", str(seq_dir / "%06d.png")]
@@ -349,7 +444,14 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
     cmd += ["-frames:v", str(1 if still else n_frames)]
 
     if not still:
-        if o.get("codec", "h264") == "h265":
+        encoder, using_gpu = choose_video_encoder(o)
+        print(f"    encoder: {encoder} ({'GPU' if using_gpu else 'CPU fallback'})", flush=True)
+        if using_gpu:
+            nv_preset = {"fast": "p3", "medium": "p4", "slow": "p5"}.get(o.get("preset", "medium"), "p4")
+            cmd += ["-c:v", encoder, "-preset", nv_preset, "-cq", str(o["crf"]), "-b:v", "0"]
+            if o.get("codec", "h264") == "h265":
+                cmd += ["-tag:v", "hvc1"]
+        elif o.get("codec", "h264") == "h265":
             cmd += ["-c:v", "libx265", "-preset", o["preset"], "-crf", str(o["crf"]), "-tag:v", "hvc1",
                     "-x265-params", "log-level=error"]
         else:
@@ -359,7 +461,21 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
         if not audio:
             cmd += ["-an"]
     cmd += [str(out_path)]
-    subprocess.run(cmd, check=True)
+
+    bar = ProgressBar("encoding", 1 if still else n_frames)
+    bar.draw(0)
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for line in process.stdout:
+        if line.startswith("frame="):
+            try:
+                bar.draw(int(line.split("=", 1)[1].strip()))
+            except ValueError:
+                pass
+    errors = process.stderr.read()
+    return_code = process.wait()
+    bar.finish()
+    if return_code != 0:
+        raise RuntimeError("ffmpeg failed:\n" + errors.strip()[-4000:])
 
 
 # ----------------------------------------------------------------------------- build
@@ -433,12 +549,15 @@ def main():
     ap.add_argument("--preview", action="store_true", help="write build/preview.html and open it")
     ap.add_argument("--still", type=float, metavar="T", help="render a PNG still at time T seconds")
     ap.add_argument("--no-dedupe", action="store_true", help="screenshot every frame (slow)")
+    ap.add_argument("--no-gpu", action="store_true", help="disable GPU encoding even if a GPU is available")
     ap.add_argument("--keep-temp", action="store_true")
     args = ap.parse_args()
 
     warnings: list = []
     d = load_data(Path(args.data).resolve(), warnings)
     o = d["output"]
+    if args.no_gpu:
+        o["gpu"] = False
     duration = args.duration if args.duration is not None else float(o["duration_seconds"])
     fps = args.fps if args.fps is not None else o["fps"]
     if isinstance(fps, float) and fps == int(fps):
