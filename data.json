@@ -1,39 +1,125 @@
 {
   "output": {
-    "file": "output/kiosk-loop.mp4",
-    "width": 3840,
-    "height": 2160,
+    "dir": "output",
+    "basename": "kiosk",
     "fps": 30,
-    "codec": "libx264",
+    "duration_seconds": 40,
+    "resolutions": { "2k": [2560, 1440], "4k": [3840, 2160] },
+    "codec": "h264",
     "crf": 18,
-    "frame_format": "jpg",
-    "quality": 95
+    "preset": "medium"
   },
-  "defaults": {
-    "brand": "KIOSK"
+
+  "branding": {
+    "university_name": "University Name",
+    "college_name": "College of Engineering",
+    "department_name": "Electronics & Communications Engineering",
+    "department_name_ar": "هندسة الإلكترونيات والاتصالات",
+    "university_logo": "media/university.png",
+    "department_logo": "media/department.png"
   },
-  "scenes": [
-    {
-      "name": "welcome",
-      "duration": 4.0,
-      "data": {
-        "eyebrow": "WELCOME",
-        "title": "Hello from the kiosk",
-        "body": "Edit layout/index.html, layout/style.css and layout/script.js to change this look.\nPut your own files in ./media and reference them here.",
-        "media": "media/hero.svg",
-        "accent": "#7c5cff"
-      }
-    },
-    {
-      "name": "info",
-      "duration": 4.0,
-      "data": {
-        "eyebrow": "NEXT UP",
-        "title": "Your content here",
-        "body": "Add more scenes in data.json. Each scene has its own duration and data object.",
-        "media": "",
-        "accent": "#37d6a0"
-      }
-    }
-  ]
+
+  "date": {
+    "mode": "auto",
+    "weekday_format": "%A",
+    "date_format": "%d %B %Y",
+    "weekday": "Monday",
+    "text": "30 November 2026"
+  },
+
+  "main_video": {
+    "path": "media/main.mp4",
+    "badge": "NOW PLAYING",
+    "category": "Department Introduction",
+    "title": "Introducing Our Department",
+    "description": "A short overview of programs and facilities",
+    "fit": "cover",
+    "audio": false
+  },
+
+  "timetable": {
+    "title": "Weekly Timetable",
+    "subtitle": "Today's lectures",
+    "dwell": 10, "transition": 0.6, "effect": "slide", "offset": 0,
+    "stages": [
+      { "label": "First Year", "rows": [
+        { "subject": "Subject Name 1.1", "room": "Hall A-101", "start": "08:30", "end": "10:00" },
+        { "subject": "Subject Name 1.2", "room": "Hall B-204", "start": "10:15", "end": "11:45" },
+        { "subject": "Subject Name 1.3", "room": "Lab C-12",   "start": "12:00", "end": "13:30" },
+        { "subject": "Subject Name 1.4", "room": "Hall A-305", "start": "13:45", "end": "15:15" }
+      ]},
+      { "label": "Second Year", "rows": [
+        { "subject": "Subject Name 2.1", "room": "Hall B-204", "start": "08:30", "end": "10:00" },
+        { "subject": "Subject Name 2.2", "room": "Lab C-12",   "start": "10:15", "end": "11:45" },
+        { "subject": "Subject Name 2.3", "room": "Hall A-305", "start": "12:00", "end": "13:30" },
+        { "subject": "Subject Name 2.4", "room": "Hall A-101", "start": "13:45", "end": "15:15" }
+      ]},
+      { "label": "Third Year", "rows": [
+        { "subject": "Subject Name 3.1", "room": "Lab C-12",   "start": "08:30", "end": "10:00" },
+        { "subject": "Subject Name 3.2", "room": "Hall A-305", "start": "10:15", "end": "11:45" },
+        { "subject": "Subject Name 3.3", "room": "Hall A-101", "start": "12:00", "end": "13:30" },
+        { "subject": "Subject Name 3.4", "room": "Hall B-204", "start": "13:45", "end": "15:15" }
+      ]},
+      { "label": "Fourth Year", "rows": [
+        { "subject": "Subject Name 4.1", "room": "Hall A-305", "start": "08:30", "end": "10:00" },
+        { "subject": "Subject Name 4.2", "room": "Hall A-101", "start": "10:15", "end": "11:45" },
+        { "subject": "Subject Name 4.3", "room": "Hall B-204", "start": "12:00", "end": "13:30" },
+        { "subject": "Subject Name 4.4", "room": "Lab C-12",   "start": "13:45", "end": "15:15" }
+      ]}
+    ]
+  },
+
+  "staff": {
+    "title": "Faculty Members",
+    "dwell": 10, "transition": 0.8, "effect": "fade", "offset": 2.5,
+    "members": [
+      { "name": "Dr. Full Name One", "title": "Head of Department", "photo": "media/staff1.jpg", "initials": "",
+        "bio": "Placeholder biography introducing academic background, specialization and professional experience in the field.",
+        "tags": ["PhD – Field", "Research: Topic A", "20+ publications"] },
+      { "name": "Prof. Full Name Two", "title": "Professor", "photo": "media/staff2.jpg", "initials": "",
+        "bio": "Placeholder biography introducing academic background, specialization and professional experience in the field.",
+        "tags": ["PhD – Field", "Research: Topic B", "Award Placeholder"] },
+      { "name": "Dr. Full Name Three", "title": "Assistant Professor", "photo": "media/staff3.jpg", "initials": "",
+        "bio": "Placeholder biography introducing academic background, specialization and professional experience in the field.",
+        "tags": ["PhD – Field", "Research: Topic C", "10+ publications"] },
+      { "name": "Mr. Full Name Four", "title": "Lecturer", "photo": "media/staff4.jpg", "initials": "",
+        "bio": "Placeholder biography introducing academic background, specialization and professional experience in the field.",
+        "tags": ["MSc – Field", "Research: Topic D", "Industry Experience"] }
+    ]
+  },
+
+  "announcements": {
+    "title": "Announcements",
+    "subtitle": "Updated today",
+    "per_page": 4,
+    "dwell": 20, "transition": 0.6, "effect": "slide-up", "offset": 5,
+    "entries": [
+      { "level": "urgent",   "tag": "URGENT",   "category": "Exams",        "date": "03 Dec", "title": "Mid-Term Examination Schedule Released", "text": "Placeholder text: exam halls and timings are now posted on the notice board." },
+      { "level": "change",   "tag": "CHANGE",   "category": "Schedule",     "date": "01 Dec", "title": "Lecture Time Change – Second Year", "text": "Placeholder text: one lecture moved to a different hall this week." },
+      { "level": "deadline", "tag": "DEADLINE", "category": "Registration", "date": "10 Dec", "title": "Course Registration Closes Soon", "text": "Placeholder text: complete registration through the student portal." },
+      { "level": "event",    "tag": "EVENT",    "category": "Department",   "date": "15 Dec", "title": "Annual Engineering Seminar", "text": "Placeholder text: all students and staff are welcome to attend." },
+      { "level": "notice",   "tag": "NOTICE",   "category": "Students",     "date": "20 Dec", "title": "Graduation Project Proposals", "text": "Placeholder text: submit proposals to the project committee." },
+      { "level": "event",    "tag": "EVENT",    "category": "Activities",   "date": "22 Dec", "title": "Student Club Open Day", "text": "Placeholder text: meet the department clubs and societies." },
+      { "level": "notice",   "tag": "NOTICE",   "category": "Library",      "date": "24 Dec", "title": "Extended Library Hours", "text": "Placeholder text: the library stays open later during exams." }
+    ]
+  },
+
+  "quotes": {
+    "title_ar": "مقولات العلماء",
+    "subtitle": "Scientific Wisdom",
+    "dwell": 10, "transition": 0.8, "effect": "fade", "offset": 7.5,
+    "entries": [
+      { "ar": "الخيال أهم من المعرفة.", "en": "Imagination is more important than knowledge.", "author": "Albert Einstein", "role": "Physicist" },
+      { "ar": "لا شيء في الحياة يدعو للخوف، بل للفهم فقط.", "en": "Nothing in life is to be feared, it is only to be understood.", "author": "Marie Curie", "role": "Physicist & Chemist" },
+      { "ar": "إذا كنتُ قد رأيتُ أبعد، فلأنني وقفتُ على أكتاف العمالقة.", "en": "If I have seen further, it is by standing on the shoulders of giants.", "author": "Isaac Newton", "role": "Mathematician & Physicist" },
+      { "ar": "الحياة مثل ركوب الدراجة؛ لكي تحافظ على توازنك عليك أن تستمر في الحركة.", "en": "Life is like riding a bicycle. To keep your balance, you must keep moving.", "author": "Albert Einstein", "role": "Physicist" }
+    ]
+  },
+
+  "footer": {
+    "website": "www.university-website.edu",
+    "center_text": "Placeholder content · Replace with official department information",
+    "email": "department@university.edu",
+    "phone": "+000 000 000 0000"
+  }
 }

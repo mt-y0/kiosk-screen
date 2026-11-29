@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en" {% if preview %}class="preview"{% endif %}>
+<head>
+<meta charset="UTF-8">
+<title>{{ branding.department_name }}</title>
+{% raw %}
+<style>
+  /* =====================================================================
+     MOCKUP.html — layout + effects. Content comes from data.json via Jinja.
+     Design canvas: 1920 x 1080 CSS px (generator scales it to 2K / 4K).
+     ===================================================================== */
+  :root{
+    --bg:#0a1424; --bg2:#0f1d35; --panel:#13233f;
+    --line:rgba(255,255,255,.08); --text:#eef2f8; --muted:#93a3bd;
+    --gold:#d4a84b; --gold2:#f0cf84; --teal:#3fc1c9; --red:#ef6a6a; --amber:#f2b44c; --blue:#6aa3ff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1920px;height:1080px;overflow:hidden;background:transparent}
+  html.preview,html.preview body{width:100%;height:100%;background:#000}
+  body{font-family:"Segoe UI","Noto Sans","Noto Naskh Arabic","Amiri",Tahoma,"Helvetica Neue",Arial,sans-serif;color:var(--text)}
+
+  #stage{
+    position:absolute;top:0;left:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;
+    isolation:isolate;display:grid;grid-template-rows:84px 1fr 36px;
+  }
+  /* Page background lives on its own layer so the engine can cut the video hole out of it. */
+  #bg{position:absolute;inset:0;z-index:-1;
+    background:radial-gradient(1200px 700px at 80% -10%,#17315c 0%,transparent 60%),
+               radial-gradient(900px 600px at 0% 110%,#12294d 0%,transparent 60%),var(--bg)}
+
+  /* ---------- Carousel effects (driven by --p / --s set by the engine) ---------- */
+  .slide{--p:0;--s:0}
+  .stack{position:relative}
+  .stack > .slide{position:absolute;inset:0}
+  .slide[data-on="0"]{visibility:hidden}
+  [data-fx="fade"]     > .slide{opacity:var(--p)}
+  [data-fx="slide"]    > .slide{opacity:var(--p);transform:translateX(calc((1 - var(--p)) * var(--s) * 70px))}
+  [data-fx="slide-up"] > .slide{opacity:var(--p);transform:translateY(calc((1 - var(--p)) * var(--s) * 40px))}
+  [data-fx="zoom"]     > .slide{opacity:var(--p);transform:scale(calc(.94 + .06 * var(--p)))}
+  [data-fx="none"]     > .slide{opacity:var(--p)}
+  /* tab + dot indicators (blend by --p) */
+  [data-fx="tab"] > .slide{visibility:visible}
+  [data-fx="dot"] > .slide{visibility:visible}
+
+  /* ---------- Header ---------- */
+  header{display:flex;align-items:center;justify-content:space-between;padding:0 36px;
+    background:linear-gradient(90deg,#0c1a31,#10213f);border-bottom:1px solid var(--line);position:relative}
+  header::after{content:"";position:absolute;left:0;bottom:-1px;width:100%;height:2px;
+    background:linear-gradient(90deg,var(--gold),transparent 55%)}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{position:relative;flex:none;width:56px;height:56px;border-radius:50%;border:2px solid var(--gold);display:grid;place-items:center;
+    background:radial-gradient(circle,#1b3562,#0d1b34)}
+  .logo svg{width:34px;height:34px}
+  .logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:50%;background:#0d1b34;padding:4px}
+  .brand > div:last-child{margin-left:8px}
+  .brand small{display:block;font-size:13px;letter-spacing:.22em;text-transform:uppercase;color:var(--gold2)}
+  .brand h1{font-size:26px;font-weight:600;letter-spacing:.01em;margin-top:2px}
+  .brand h1 span{color:var(--muted);font-weight:400}
+  .date{text-align:right;font-size:17px;color:var(--muted);line-height:1.35}
+  .date b{display:block;color:var(--text);font-size:22px;font-weight:600}
+
+  /* ---------- Main grid ---------- */
+  main{display:grid;grid-template-columns:540px 1fr 470px;gap:20px;padding:20px 28px;min-height:0}
+  .col{display:flex;flex-direction:column;gap:20px;min-height:0}
+  .panel{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid var(--line);border-radius:16px;
+    padding:18px 20px;position:relative;min-height:0;display:flex;flex-direction:column}
+  .ptitle{display:flex;align-items:center;gap:12px;font-size:16px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--gold2);font-weight:600;margin-bottom:12px}
+  .ptitle svg{width:22px;height:22px;stroke:var(--gold);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  .ptitle em{margin-left:auto;font-style:normal;font-size:14px;color:var(--muted);letter-spacing:.04em;text-transform:none;font-weight:400}
+  .ptitle .dots{margin-left:auto}
+
+  /* ---------- Timetable ---------- */
+  .tt-panel{flex:1.4}
+  .tabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-bottom:12px}
+  .tab{position:relative;isolation:isolate;padding:10px 0;text-align:center;border-radius:10px;font-size:16px;font-weight:600;
+    background:rgba(255,255,255,.04);
+    color:color-mix(in srgb,#10213f calc(var(--p) * 100%),var(--muted))}
+  .tab::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;opacity:var(--p);
+    background:linear-gradient(180deg,var(--gold),#b98d33)}
+  .tt-wrap{flex:1;min-height:0}
+  .tt{display:flex;flex-direction:column;gap:10px}
+  .row{flex:1;display:grid;grid-template-columns:104px 1fr;gap:12px;align-items:center;padding:0 16px;border-radius:12px;
+    background:rgba(255,255,255,.04);border-left:4px solid var(--teal)}
+  .row:nth-child(even){background:rgba(255,255,255,.075);border-left-color:var(--gold)}
+  .row .t{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
+  .row .t small{display:block;font-size:13px;color:var(--muted);font-weight:400}
+  .row .s{font-size:20px;font-weight:600;line-height:1.2}
+  .row .s small{display:flex;align-items:center;gap:7px;font-size:15px;color:var(--teal);font-weight:400;margin-top:5px}
+  .row .s small svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2}
+
+  /* ---------- Video (transparent hole; ffmpeg puts the real video here) ---------- */
+  /* NOTE: .video must have NO background, otherwise it would cover the transparent hole.
+     The frame colour comes from the slot's box-shadow instead. */
+  .video{flex:none;padding:14px;background:transparent;border-color:rgba(212,168,75,.35)}
+  .screen{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px}
+  .video-slot{position:absolute;inset:0;border-radius:12px;overflow:hidden;
+    box-shadow:0 0 0 14px var(--panel)}               /* hides the video's square corners */
+  .video-slot video{width:100%;height:100%;object-fit:cover;display:block}   /* preview mode only */
+  .video-slot.placeholder{background:radial-gradient(700px 400px at 30% 20%,#244a86,transparent 65%),
+    radial-gradient(600px 400px at 90% 100%,#0f6f7a,transparent 60%),#0b1830;display:grid;place-items:center}
+  .play{width:104px;height:104px;border-radius:50%;background:rgba(255,255,255,.14);border:2px solid rgba(255,255,255,.55);display:grid;place-items:center}
+  .play::after{content:"";border-left:32px solid #fff;border-top:20px solid transparent;border-bottom:20px solid transparent;margin-left:8px}
+  .live{position:absolute;top:16px;left:16px;background:rgba(0,0,0,.45);padding:6px 12px;border-radius:999px;
+    font-size:13px;letter-spacing:.12em;display:flex;align-items:center;gap:8px}
+  .live i{width:9px;height:9px;border-radius:50%;background:var(--red)}
+  .vinfo{position:absolute;left:0;right:0;bottom:0;padding:60px 24px 18px;border-radius:0 0 12px 12px;
+    background:linear-gradient(transparent,rgba(5,10,20,.92))}
+  .vinfo small{color:var(--gold2);letter-spacing:.16em;font-size:13px;text-transform:uppercase}
+  .vinfo h2{font-size:28px;font-weight:600;margin:4px 0 6px}
+  .vinfo p{font-size:15px;color:#c7d2e4}
+
+  /* ---------- Staff ---------- */
+  .staff{flex:1}
+  .staff-wrap{flex:1;min-height:0}
+  .card{display:grid;grid-template-columns:76px 1fr;gap:20px;align-items:start;align-content:center}
+  .avatar{width:76px;height:98px;border-radius:10px;display:grid;place-items:center;font-size:26px;font-weight:600;
+    color:#10213f;background:linear-gradient(135deg,var(--gold2),var(--gold));border:3px solid rgba(255,255,255,.15);
+    box-shadow:0 0 0 4px rgba(212,168,75,.15);object-fit:cover;overflow:hidden}
+  .card h3{font-size:28px;font-weight:600}
+  .badge{display:inline-block;margin:6px 0 10px;padding:4px 14px;border-radius:999px;font-size:15px;letter-spacing:.06em;
+    background:rgba(63,193,201,.14);color:var(--teal);border:1px solid rgba(63,193,201,.35)}
+  .card p{font-size:18px;line-height:1.45;color:#c7d2e4}
+  .chips{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  .chips span{font-size:14px;padding:3px 12px;border-radius:6px;background:rgba(255,255,255,.07);color:var(--muted)}
+  .dots{display:flex;gap:7px;align-items:center}
+  [data-fx="dot"] > .slide{display:block;height:9px;width:calc(9px + 17px * var(--p));border-radius:5px;
+    background:color-mix(in srgb,var(--gold) calc(var(--p) * 100%),rgba(255,255,255,.2))}
+
+  /* ---------- Announcements ---------- */
+  .ann{flex:1}
+  .list{flex:1;min-height:0}
+  .page{display:flex;flex-direction:column;gap:12px;justify-content:flex-start}
+  .note{flex:1 1 0;max-height:170px;border-radius:14px;padding:10px 16px;background:rgba(255,255,255,.045);border-left:5px solid var(--blue);
+    display:flex;flex-direction:column;justify-content:center;gap:4px;min-height:0}
+  .note.urgent{background:linear-gradient(90deg,rgba(239,106,106,.18),rgba(239,106,106,.04));border-left-color:var(--red)}
+  .note.change{border-left-color:var(--amber)}
+  .note .top{display:flex;align-items:center;gap:10px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .tag{padding:2px 10px;border-radius:5px;font-weight:700;font-size:11px;color:#10213f;background:var(--blue)}
+  .urgent .tag{background:var(--red);color:#fff}.change .tag{background:var(--amber)}
+  .note .top .d{margin-left:auto;letter-spacing:.02em;text-transform:none;font-size:14px}
+  .note h4{font-size:19px;font-weight:600;line-height:1.2}
+  .note p{font-size:15px;color:#b4c1d6;line-height:1.35}
+
+  /* ---------- Quotes ---------- */
+  .quote{flex:.7;overflow:hidden;background:linear-gradient(135deg,#1a2f55,#102140);border-color:rgba(212,168,75,.3)}
+  .quote .mark{position:absolute;bottom:-34px;right:22px;font-size:100px;font-family:Georgia,serif;color:rgba(212,168,75,.18);line-height:1}
+  .qwrap{flex:1;min-height:0}
+  .qslide{display:flex;flex-direction:column;justify-content:center}
+  .qar{font-size:23px;line-height:1.55;direction:rtl;text-align:right;font-family:"Amiri","Noto Naskh Arabic","Traditional Arabic","Segoe UI",serif;color:var(--gold2)}
+  .qen{font-size:15px;color:#c7d2e4;margin-top:8px;font-style:italic;line-height:1.4}
+  .qau{display:flex;align-items:center;gap:12px;margin-top:12px;font-size:16px;font-weight:600}
+  .qau i{width:34px;height:2px;background:var(--gold)}
+  .qau span{color:var(--muted);font-weight:400;font-size:14px}
+
+  /* ---------- Footer ---------- */
+  footer{display:flex;align-items:center;justify-content:space-between;padding:0 36px;font-size:14px;color:var(--muted);
+    background:#08111f;border-top:1px solid var(--line)}
+  footer span{display:flex;align-items:center;gap:8px}
+  .ticker{color:var(--gold2)}
+</style>
+{% endraw %}
+</head>
+<body>
+<div id="stage">
+  <div id="bg"></div>
+
+  <!-- ======================= HEADER ======================= -->
+  <header>
+    <div class="brand">
+      <div class="logo">
+        {% if branding.university_logo_url %}
+        <img src="{{ branding.university_logo_url }}" alt="">
+        {% else %}
+        <svg viewBox="0 0 24 24" fill="none" stroke="#d4a84b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.5V16c0 1.5 3 3 6 3s6-1.5 6-3v-4.5"/><path d="M22 9v6"/>
+        </svg>
+        {% endif %}
+      </div>
+      <div class="logo">
+        {% if branding.department_logo_url %}
+        <img src="{{ branding.department_logo_url }}" alt="">
+        {% else %}
+        <svg viewBox="0 0 48 48" fill="none" stroke="#d4a84b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="12" y="20" width="16" height="16" rx="2"/>
+          <path d="M16 20v-4M20 20v-4M24 20v-4M16 36v4M20 36v4M24 36v4M12 25H8M12 31H8M28 25h4M28 31h4"/>
+          <circle cx="20" cy="28" r="2.5" fill="#d4a84b" stroke="none"/>
+          <path d="M31 17a8 8 0 0 1 8 8M31 11a14 14 0 0 1 14 14" stroke="#3fc1c9"/>
+          <path d="M31 23a2 2 0 0 1 2 2" stroke="#3fc1c9"/>
+        </svg>
+        {% endif %}
+      </div>
+      <div>
+        <small>{{ branding.university_name }} &nbsp;·&nbsp; {{ branding.college_name }}</small>
+        <h1>{{ branding.department_name }} {% if branding.department_name_ar %}<span>| {{ branding.department_name_ar }}</span>{% endif %}</h1>
+      </div>
+    </div>
+    <div class="date"><b>{{ date.weekday_text }}</b>{{ date.date_text }}</div>
+  </header>
+
+  <main>
+    <!-- ======================= LEFT ======================= -->
+    <div class="col">
+      <section class="panel tt-panel">
+        <div class="ptitle">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>
+          {{ timetable.title }} <em>{{ timetable.subtitle }}</em>
+        </div>
+        <div class="tabs" data-carousel="tt" data-fx="tab">
+          {% for s in timetable.stages %}
+          <div class="tab slide">{{ s.label }}</div>
+          {% endfor %}
+        </div>
+        <div class="tt-wrap stack" data-carousel="tt">
+          {% for s in timetable.stages %}
+          <div class="tt slide">
+            {% for r in s.rows[:4] %}
+            <div class="row">
+              <div class="t">{{ r.start }}<small>to {{ r.end }}</small></div>
+              <div class="s">{{ r.subject }}
+                <small><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>{{ r.room }}</small>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="panel quote">
+        <div class="mark">“</div>
+        <div class="ptitle" style="margin-bottom:10px">
+          <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/></svg>
+          {{ quotes.title_ar }} <em>{{ quotes.subtitle }}</em>
+        </div>
+        <div class="qwrap stack" data-carousel="quotes">
+          {% for q in quotes.entries %}
+          <div class="qslide slide">
+            {% if q.ar %}<div class="qar" dir="rtl">“{{ q.ar }}”</div>{% endif %}
+            {% if q.en %}<div class="qen">{{ q.en }}</div>{% endif %}
+            <div class="qau"><i></i>{{ q.author }}<span>{{ q.role }}</span></div>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+    </div>
+
+    <!-- ======================= CENTER ======================= -->
+    <div class="col">
+      <section class="panel video">
+        <div class="screen">
+          <!-- Keep this element transparent: ffmpeg places the real video exactly here. -->
+          <div class="video-slot{% if not main_video.url %} placeholder{% endif %}" data-video-slot>
+            {% if preview and main_video.url %}<video src="{{ main_video.url }}" autoplay muted loop playsinline></video>{% endif %}
+            {% if not main_video.url %}<div class="play"></div>{% endif %}
+          </div>
+          <div class="live"><i></i> {{ main_video.badge }}</div>
+          <div class="vinfo">
+            <small>{{ main_video.category }}</small>
+            <h2>{{ main_video.title }}</h2>
+            <p>{{ main_video.description }}</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel staff">
+        <div class="ptitle" style="margin-bottom:12px">
+          <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5c2.2.6 3.5 2.5 3.5 5.5"/></svg>
+          {{ staff.title }}
+          <div class="dots" data-carousel="staff" data-fx="dot">
+            {% for p in staff.members %}<i class="slide"></i>{% endfor %}
+          </div>
+        </div>
+        <div class="staff-wrap stack" data-carousel="staff">
+          {% for p in staff.members %}
+          <div class="card slide">
+            {% if p.photo_url %}<img class="avatar" src="{{ p.photo_url }}" alt="">{% else %}<div class="avatar">{{ p.initials }}</div>{% endif %}
+            <div>
+              <h3>{{ p.name }}</h3>
+              <span class="badge">{{ p.title }}</span>
+              <p>{{ p.bio }}</p>
+              {% if p.tags %}<div class="chips">{% for t in p.tags %}<span>{{ t }}</span>{% endfor %}</div>{% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+    </div>
+
+    <!-- ======================= RIGHT ======================= -->
+    <div class="col">
+      <section class="panel ann">
+        <div class="ptitle">
+          <svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>
+          {{ announcements.title }}
+          {% if announcements.pages|length > 1 %}
+          <div class="dots" data-carousel="ann" data-fx="dot">{% for pg in announcements.pages %}<i class="slide"></i>{% endfor %}</div>
+          {% else %}<em>{{ announcements.subtitle }}</em>{% endif %}
+        </div>
+        <div class="list stack" data-carousel="ann">
+          {% for pg in announcements.pages %}
+          <div class="page slide">
+            {% for n in pg %}
+            <div class="note {{ n.level }}">
+              <div class="top"><span class="tag">{{ n.tag }}</span>{{ n.category }}<span class="d">{{ n.date }}</span></div>
+              <h4>{{ n.title }}</h4>
+              <p>{{ n.text }}</p>
+            </div>
+            {% endfor %}
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <span>🌐 {{ footer.website }}</span>
+    <span class="ticker">{{ footer.center_text }}</span>
+    <span>✉ {{ footer.email }} &nbsp;·&nbsp; ☎ {{ footer.phone }}</span>
+  </footer>
+</div>
+
+<script>window.KIOSK = {{ kiosk_cfg | tojson }};</script>
+{% raw %}
+<script>
+/* =====================================================================
+   Deterministic carousel engine.  The page is a pure function of time t:
+     kiosk.setTime(t)        -> applies state for time t (seconds)
+     kiosk.signature(t)      -> string; equal strings == identical pixels
+     kiosk.signatures([t..]) -> array of signatures (one call, fast)
+     kiosk.slotRect()        -> video hole rectangle in CSS px
+     kiosk.onTime(fn)        -> extra per-frame hook: fn(t)
+     kiosk.sigExtra          -> array of fn(t) -> string, added to the signature
+   Each [data-carousel] element's direct children with class "slide" are the slides.
+   For slide i the engine sets --p (0..1 visible) and --s (+1 incoming, -1 outgoing).
+   ===================================================================== */
+(function(){
+  var CFG = window.KIOSK || {};
+  var EASE = {
+    inOut:function(x){return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;},
+    linear:function(x){return x;},
+    out:function(x){return 1-Math.pow(1-x,3);}
+  };
+  var groups = {};
+  var hooks = [];
+
+  function init(){
+    var els = document.querySelectorAll('[data-carousel]');
+    for(var k=0;k<els.length;k++){
+      var el = els[k], name = el.getAttribute('data-carousel');
+      var cfg = (CFG.carousels||{})[name] || {dwell:8,transition:.6,effect:'fade',offset:0};
+      var slides = [].filter.call(el.children,function(c){return c.classList.contains('slide');});
+      if(!el.getAttribute('data-fx')) el.setAttribute('data-fx',cfg.effect);
+      if(!groups[name]) groups[name] = {cfg:cfg, containers:[]};
+      groups[name].containers.push({el:el, slides:slides});
+    }
+  }
+
+  function state(g,t){
+    var n = g.containers[0].slides.length, c = g.cfg;
+    if(n<=1) return {i:0,n:n,inT:false,local:0,tr:0};
+    var tr = (c.effect==='none') ? 0 : Math.min(c.transition, c.dwell);
+    var cycle = n*c.dwell;
+    var tt = (((t - c.offset) % cycle) + cycle) % cycle;
+    tt = Math.round(tt*1e6)/1e6;
+    var i = Math.floor(tt/c.dwell + 1e-7); if(i>=n) i=n-1;
+    var local = Math.max(0, tt - i*c.dwell);
+    return {i:i,n:n,local:local,tr:tr,inT:(local < tr - 1e-9)};
+  }
+
+  function apply(g,t){
+    var s = state(g,t), ease = EASE[g.cfg.ease||'inOut'];
+    g.containers.forEach(function(cn){
+      cn.slides.forEach(function(sl,idx){
+        var p=0, sg=0;
+        if(s.n<=1){ p=1; }
+        else if(idx===s.i){ if(s.inT){ p=ease(s.local/s.tr); sg=1; } else p=1; }
+        else if(s.inT && idx===((s.i-1+s.n)%s.n)){ p=1-ease(s.local/s.tr); sg=-1; }
+        sl.style.setProperty('--p',p.toFixed(4));
+        sl.style.setProperty('--s',String(sg));
+        sl.setAttribute('data-on', p>0.001 ? '1':'0');
+      });
+    });
+  }
+
+  var kiosk = window.kiosk = {
+    ready:false, sigExtra:[],
+    onTime:function(fn){ hooks.push(fn); },
+    setTime:function(t){
+      for(var name in groups) apply(groups[name],t);
+      hooks.forEach(function(fn){fn(t);});
+    },
+    signature:function(t){
+      var parts = [];
+      Object.keys(groups).sort().forEach(function(name){
+        var s = state(groups[name],t);
+        parts.push(name+':'+s.i+':'+(s.inT?Math.round(s.local*1000):'h'));
+      });
+      kiosk.sigExtra.forEach(function(fn){parts.push(String(fn(t)));});
+      return parts.join('|');
+    },
+    signatures:function(ts){ return ts.map(function(t){return kiosk.signature(t);}); },
+    slotRect:function(){
+      var r = document.querySelector('[data-video-slot]').getBoundingClientRect();
+      return {x:r.left,y:r.top,w:r.width,h:r.height};
+    }
+  };
+
+  function fit(){
+    var s = Math.min(innerWidth/1920, innerHeight/1080), st = document.getElementById('stage');
+    st.style.transform = 'scale('+s+')';
+    st.style.left = (innerWidth-1920*s)/2+'px';
+    st.style.top  = (innerHeight-1080*s)/2+'px';
+  }
+
+  /* Cut a rounded hole in the background layer exactly where the video slot is. */
+  function punch(){
+    var st = document.getElementById('stage'), bg = document.getElementById('bg');
+    var sr = st.getBoundingClientRect(), r = document.querySelector('[data-video-slot]').getBoundingClientRect();
+    var k = sr.width/1920, x=(r.left-sr.left)/k, y=(r.top-sr.top)/k, w=r.width/k, h=r.height/k, c=12;
+    var d = 'M0 0H1920V1080H0Z M'+(x+c)+' '+y+'H'+(x+w-c)+'A'+c+' '+c+' 0 0 1 '+(x+w)+' '+(y+c)+
+            'V'+(y+h-c)+'A'+c+' '+c+' 0 0 1 '+(x+w-c)+' '+(y+h)+'H'+(x+c)+
+            'A'+c+' '+c+' 0 0 1 '+x+' '+(y+h-c)+'V'+(y+c)+'A'+c+' '+c+' 0 0 1 '+(x+c)+' '+y+'Z';
+    bg.style.clipPath = 'path(evenodd,"'+d+'")';
+  }
+
+  init();
+  punch();
+  kiosk.setTime(0);
+  if(CFG.preview){
+    fit(); addEventListener('resize',fit);
+    var t0 = performance.now(), dur = CFG.duration || 60;
+    (function loop(){ kiosk.setTime(((performance.now()-t0)/1000) % dur); requestAnimationFrame(loop); })();
+  }
+  kiosk.ready = true;
+})();
+</script>
+{% endraw %}
+</body>
+</html>

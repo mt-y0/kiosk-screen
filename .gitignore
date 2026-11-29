@@ -3,8 +3,13 @@ __pycache__/
 .venv/
 .eggs/
 *.egg-info/
+.DS_Store
 
-# Generated frames and videos
-frames/
+# Reference project (temporary, not part of this repo)
+_test/
+
+# Generated files
+build/*
+!build/.gitkeep
 output/*
 !output/.gitkeep
