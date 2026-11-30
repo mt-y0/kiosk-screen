@@ -113,7 +113,7 @@ python generator.py [--check] [--preview] [--still T] [--res 2k|4k]
 
 ## 🔁 Seamless loops
 
-`duration_seconds` must be a multiple of every carousel cycle (`slide count × dwell`) and of the media cycle (`sum of item dwells`). With images only, it must also be a multiple of the music cycle (`sum of track dwells`); with a mixed playlist it is the *image-only time per media cycle* that must divide the music cycle, because the clock pauses during videos. Or set `main_video.cycles` / `--cycles`: the generator then computes duration as `cycles × media cycle` and keeps the other carousels in step. `--check` prints the safe values:
+`duration_seconds` must be a multiple of every carousel cycle (`slide count × dwell`) and of the media cycle (`sum of item dwells`). With images only, it must also be a multiple of the music cycle (`sum of track dwells`); with a mixed playlist it is the *image-only time over the whole loop* that must divide the music cycle, because the clock pauses during videos. Or set `main_video.cycles` / `--cycles`: the generator then computes duration as `cycles × media cycle` and keeps the other carousels in step. `--check` prints the safe values:
 
 ```text
   tt      4 slides x 3.5s = 14s cycle  OK

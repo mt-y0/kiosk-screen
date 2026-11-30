@@ -14,7 +14,7 @@ A university **Electronics & Communications Engineering department** digital-sig
 - main media area: one video **or a playlist of videos and still images**, each with its own dwell,
   playing inside a 16:9 window, with optional crossfades at every boundary and a duration derived from
   the number of playlist cycles; configurable empty-state message when there is no media
-- optional background-music playlist (named tracks, per-track dwell, short title card in a corner) that pauses during video slots and resumes from the same music-clock offset on the next image; a clip's own audio wins while it plays
+- optional background-music playlist (named tracks, per-track dwell, short title card in a corner) that pauses during video slots and resumes from the same music-clock offset on the next image, with a short fade at every video boundary so it sounds like a pause rather than a restart; a clip's own audio wins while it plays
 - announcements (colour-coded by level; paged)
 - Arabic + English scientific quotes (مقولات العلماء) — rotating
 - footer (website / note / email / phone)
@@ -87,7 +87,7 @@ Missing keys fall back to defaults inside `generator.py` (`DEFAULTS`). Media pat
 | `branding` | `university_name`, `college_name`, `department_name`, `department_name_ar`, `university_logo`, `college_logo`, `department_logo` |
 | `date` | `mode` (`auto` = date when generating, or `fixed`), `weekday_format`, `date_format` (strftime), `weekday`, `text` (used when fixed) |
 | `main_video` | **either** legacy `path` **or** `items[]`; shared `badge`, `category`, `title`, `description`, `dwell`, `fit` (`cover`/`contain`), `audio` (bool, default `true` for video; set `false` to mute), `fade` (crossfade seconds, default `0`), `transition` (xfade effect name, default `fade`), `cycles` (playlist repeats; `0` = use `duration_seconds`); empty state `empty_badge`, `empty_text`, `empty_description`. Each item: `{type: video\|image, path, dwell, badge?, category?, title?, description?, fit?, audio?}` — omitted caption/fit/audio keys inherit from the top level. |
-| `music` | `items[]` → `{path, title?, dwell?}` (`dwell` defaults to probed file duration), `title_duration` (seconds, default `2`), `title_position` (`top-left`/`top-right`/`bottom-left`/`bottom-right`), `show_title` (bool), `title_label` (default `NOW PLAYING`). Legacy `path` + `title` also make one track. Active alongside video: it pauses for video slots and resumes on image slots. |
+| `music` | `items[]` → `{path, title?, dwell?}` (`dwell` defaults to probed file duration), `title_duration` (seconds, default `2`), `title_position` (`top-left`/`top-right`/`bottom-left`/`bottom-right`), `show_title` (bool), `title_label` (default `NOW PLAYING`), `pause_fade` (seconds, default `0.4`; `0` disables). Legacy `path` + `title` also make one track. Active alongside video: it pauses for video slots and resumes on image slots. |
 | `timetable` | `title`, `subtitle`, carousel keys, `stages[]` → `{label, rows[]}`; rows → `{subject, room, start, end}` (max 4 rows) |
 | `staff` | `title`, carousel keys, `members[]` → `{name, title, bio, photo, initials, tags[]}` (no photo → initials avatar) |
 | `announcements` | `title`, `subtitle`, `per_page`, carousel keys (per **page**), `entries[]` → `{level, tag, category, date, title, text}`; level: `urgent`, `change`, `deadline`, `event`, `notice`; `empty_text` shown when `entries` is empty |
@@ -123,14 +123,16 @@ consumed twice; videos without an audio stream, or with `audio: false`, get sile
 
 **Music.** `normalize_music()` validates `music.items[]` (paths relative to `data.json`); `finalize_music()`
 probes each file's duration when `dwell` is omitted, snaps to whole frames, validates the corner, clamps the
-title duration, and sets `d["music"]["active"]`. Music stays active even when a video exists. It records
+title duration and `pause_fade`, and sets `d["music"]["active"]`. Music stays active even when a video exists. It records
 `media_slots[]`, `music_offsets[]` (the music-clock position at each slot), `music_span` (non-video seconds
-per media cycle) and `fade` for both the encoder and the JS title card. The clock advances only over image
+per media cycle), `fade` and `pause_fade` for both the encoder and the JS title card. The clock advances only over image
 slots: video slots borrow the clip's audio (or silence) and leave the offset untouched, so the next image
-resumes from the same point. `encode()` opens the tracks with `-stream_loop -1`, concatenates repeated music
+resumes from the same point. `pause_fade` (clamped to half the shortest slot) fades the outgoing audio down
+and the incoming audio up at each video/image boundary, so the pause is audible rather than a hard stop/restart.
+`encode()` opens the tracks with `-stream_loop -1`, concatenates repeated music
 cycles into `[music_full]`, splits it across the image segments, and trims each segment from its inherited
 offset. With no video, the original continuous-music branch is used. `-t n_frames/fps` bounds the AAC
-stream. `--check` reports the music cycle and, for mixed playlists, checks `music_span` (not total duration)
+stream. `--check` reports the music cycle, the pause fade and, for mixed playlists, checks `music_span` (not total duration)
 against it. `MOCKUP.html` uses the same slot data so the title appears only while music is audible and
 follows the paused clock.
 
@@ -198,7 +200,7 @@ Browser: Playwright's Chromium is used first; if it isn't installed the generato
   warned and skipped, and if none remain the `empty_text` state is used.
 - *Music missing from output*: check `music.items[].path` and that at least one media slot is an image. Music
   is silent by design during video slots, then resumes; also check that the music cycle divides the loop
-  duration (images only) or the image-only time per media cycle (mixed playlists).
+  duration (images only) or the total image-only time over the whole loop (mixed playlists).
 - *Wrong "no announcements / no quotes / no media" wording*: edit the matching `empty_text` in `data.json`.
 - *USB player won't play 4K*: use `"codec":"h264"`, `fps` 30; some players only accept 4K@30 H.264/H.265. Try `2k`.
 - *Seam jumps*: fix `duration_seconds` per section 7, or set `main_video.cycles` and retime other carousels to the printed LCM.
@@ -231,4 +233,8 @@ Browser: Playwright's Chromium is used first; if it isn't installed the generato
        both cycles, title hidden for t=0-4 and t=13-17, `--check` reported the 9s image-only music span,
        the 0.5s-fade mixed graph rendered successfully, and a muted video slot stayed silent while the
        image slots still played 440/660 Hz music.
+- [x] Music pause now ramps instead of hard-cutting: `music.pause_fade` (default 0.4s) fades audio at each
+      video/image boundary while the music clock still holds its offset. Tested with `sway.mp3` over a
+      4s video + 4s image playlist, 4 cycles (32s), 640×360 @ 5fps: image slots correlated with source
+      sway at 0/4/8/12s (not with 0s), and the 0.4s ramps were measured at 11.9–12.4s and 15.6–16.0s.
 - [ ] Optional idea: caption timeline within one video.

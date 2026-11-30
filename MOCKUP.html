@@ -60,7 +60,7 @@
   .date b{display:block;color:var(--text);font-size:22px;font-weight:600}
 
   /* ---------- Main grid ---------- */
-  main{display:grid;grid-template-columns:540px 1fr 470px;gap:20px;padding:20px 28px;min-height:0}
+  main{display:grid;grid-template-columns:510px 1fr 440px;gap:20px;padding:20px 28px;min-height:0}
   .col{display:flex;flex-direction:column;gap:20px;min-height:0}
   .panel{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid var(--line);border-radius:16px;
     padding:18px 20px;position:relative;min-height:0;display:flex;flex-direction:column}
@@ -69,9 +69,17 @@
   .ptitle svg{width:22px;height:22px;stroke:var(--gold);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
   .ptitle em{margin-left:auto;font-style:normal;font-size:14px;color:var(--muted);letter-spacing:.04em;text-transform:none;font-weight:400}
   .ptitle .dots{margin-left:auto}
+  /* Announcements use Arabic typography without changing the rest of the layout. */
+  .ann-title{font-family:"Noto Kufi Arabic","Noto Naskh Arabic",Tahoma,sans-serif;
+    direction:rtl;unicode-bidi:isolate;letter-spacing:0;text-transform:none;font-size:20px;font-weight:600}
+  .ann .empty-state p{font-family:"Noto Kufi Arabic","Noto Naskh Arabic",Tahoma,sans-serif;
+    direction:rtl;unicode-bidi:isolate;font-size:20px}
 
   /* ---------- Timetable ---------- */
-  .tt-panel{flex:1.4}
+  .tt-panel{flex:1.4;direction:rtl;text-align:right;
+    font-family:"Noto Kufi Arabic","Noto Naskh Arabic",Tahoma,sans-serif}
+  .tt-panel .ptitle{letter-spacing:0;text-transform:none;font-size:20px}
+  .tt-panel .ptitle em{font-size:15px;letter-spacing:0;margin-left:0;margin-right:auto}
   .tabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-bottom:12px}
   .tab{position:relative;isolation:isolate;padding:10px 0;text-align:center;border-radius:10px;font-size:16px;font-weight:600;
     background:rgba(255,255,255,.04);
@@ -79,34 +87,39 @@
   .tab::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;opacity:var(--p);
     background:linear-gradient(180deg,var(--gold),#b98d33)}
   .tt-wrap{flex:1;min-height:0}
-  .tt{display:flex;flex-direction:column;gap:10px}
-  .row{flex:1;display:grid;grid-template-columns:104px 1fr;gap:12px;align-items:center;padding:0 16px;border-radius:12px;
-    background:rgba(255,255,255,.04);border-left:4px solid var(--teal)}
-  .row:nth-child(even){background:rgba(255,255,255,.075);border-left-color:var(--gold)}
-  .row .t{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
-  .row .t small{display:block;font-size:13px;color:var(--muted);font-weight:400}
-  .row .s{font-size:20px;font-weight:600;line-height:1.2}
-  .row .s small{display:flex;align-items:center;gap:7px;font-size:15px;color:var(--teal);font-weight:400;margin-top:5px}
-  .row .s small svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2}
+  .tt{display:flex;flex-direction:column;justify-content:flex-start;gap:10px}
+  .row{flex:1;max-height:120px;display:grid;grid-template-columns:minmax(0,1fr) 132px;grid-template-rows:1fr;
+    gap:18px;align-items:center;padding:10px 18px;border-radius:12px;
+    background:rgba(255,255,255,.04);border-right:4px solid transparent}
+  .row:nth-child(even){background:rgba(255,255,255,.075)}
+  .row .s{grid-column:1;grid-row:1;min-width:0;display:flex;flex-direction:column;gap:4px;
+    text-align:right;font-size:21px;font-weight:700;line-height:1.2}
+  .row .s .subject{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row .s small{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:400;
+    color:var(--muted);line-height:1.3}
+  .row .s small svg{width:15px;height:15px;stroke:var(--teal);fill:none;stroke-width:2;flex:none}
+  .row .t{grid-column:2;grid-row:1;text-align:left;font-size:20px;font-weight:700;
+    font-variant-numeric:tabular-nums;line-height:1.2;
+    border-right:1px solid rgba(255,255,255,.12);padding-right:16px}
+  .row .t small{display:block;margin-top:4px;font-size:13px;font-weight:400;color:var(--muted);line-height:1.3}
 
   /* ---------- Video (transparent hole; ffmpeg puts the real video here) ---------- */
   /* NOTE: .video must have NO background, otherwise it would cover the transparent hole.
      The frame colour comes from the slot's box-shadow instead. */
-  .video{flex:none;padding:14px;background:transparent;border-color:rgba(212,168,75,.35)}
-  .screen{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px}
-  .video-slot{position:absolute;inset:0;border-radius:12px;overflow:hidden;
-    box-shadow:0 0 0 14px var(--panel)}               /* hides the video's square corners */
+  .video{flex:none;padding:14px;background:transparent;border-color:rgba(212,168,75,.35);border-radius:16px}
+  /* Frame is a ring with a 16px outer edge and a matching 16px hole.
+     A spread box-shadow would make the outer edge 16+14=30px, so we clip a ring instead. */
+  .video-frame{position:absolute;inset:0;border-radius:16px;background:var(--panel);pointer-events:none}
+  .screen{position:relative;z-index:1;width:100%;aspect-ratio:16/9;border-radius:16px}
+  .video-slot{position:absolute;inset:0;border-radius:16px;overflow:hidden}
   .video-slot .mmedia{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;opacity:1} /* preview mode only */
   .video-slot.placeholder{background:radial-gradient(700px 400px at 30% 20%,#244a86,transparent 65%),
     radial-gradient(600px 400px at 90% 100%,#0f6f7a,transparent 60%),#0b1830;display:grid;place-items:center}
   .play{width:104px;height:104px;border-radius:50%;background:rgba(255,255,255,.14);border:2px solid rgba(255,255,255,.55);display:grid;place-items:center}
   .play::after{content:"";border-left:32px solid #fff;border-top:20px solid transparent;border-bottom:20px solid transparent;margin-left:8px}
-  /* One transparent slide per media item (badge + caption); the video itself sits underneath. */
+  /* One transparent slide per media item (caption only); the video itself sits underneath. */
   .voverlay{position:absolute;inset:0;pointer-events:none}
   .voverlay > .slide{position:absolute;inset:0}
-  .live{position:absolute;top:16px;left:16px;background:rgba(0,0,0,.45);padding:6px 12px;border-radius:999px;
-    font-size:13px;letter-spacing:.12em;display:flex;align-items:center;gap:8px}
-  .live i{width:9px;height:9px;border-radius:50%;background:var(--red)}
   .vinfo{position:absolute;left:0;right:0;bottom:0;padding:60px 24px 18px;border-radius:0 0 12px 12px;
     background:linear-gradient(transparent,rgba(5,10,20,.92))}
   .vinfo small{color:var(--gold2);letter-spacing:.16em;font-size:13px;text-transform:uppercase}
@@ -116,32 +129,38 @@
   /* ---------- Staff ---------- */
   .staff{flex:1}
   .staff-wrap{flex:1;min-height:0}
-  .card{display:grid;grid-template-columns:76px 1fr;gap:20px;align-items:start;align-content:center}
-  .avatar{width:76px;height:98px;border-radius:10px;display:grid;place-items:center;font-size:26px;font-weight:600;
-    color:#10213f;background:linear-gradient(135deg,var(--gold2),var(--gold));border:3px solid rgba(255,255,255,.15);
-    box-shadow:0 0 0 4px rgba(212,168,75,.15);object-fit:cover;overflow:hidden}
-  .card h3{font-size:28px;font-weight:600}
-  .badge{display:inline-block;margin:6px 0 10px;padding:4px 14px;border-radius:999px;font-size:15px;letter-spacing:.06em;
+  .card{display:grid;grid-template-columns:104px 1fr;gap:26px;align-items:start;align-content:start;
+    padding:28px 26px;border-radius:14px;background:rgba(255,255,255,.035);
+    border:1px solid rgba(255,255,255,.06)}
+  .avatar{width:104px;height:136px;border-radius:12px;display:grid;place-items:center;font-size:32px;font-weight:600;
+    color:#10213f;background:linear-gradient(135deg,var(--gold2),var(--gold));border:3px solid rgba(255,255,255,.18);
+    box-shadow:0 0 0 5px rgba(212,168,75,.16);object-fit:cover;overflow:hidden}
+  .card .info{position:relative;padding-left:24px;border-left:2px solid rgba(212,168,75,.18)}
+  .card .info::before{content:"";position:absolute;left:-2px;top:0;width:2px;height:64px;
+    background:linear-gradient(var(--gold),transparent)}
+  .card h3{font-size:30px;font-weight:600;line-height:1.15}
+  .badge{display:inline-block;margin:8px 0 12px;padding:4px 14px;border-radius:999px;font-size:15px;letter-spacing:.06em;
     background:rgba(63,193,201,.14);color:var(--teal);border:1px solid rgba(63,193,201,.35)}
-  .card p{font-size:18px;line-height:1.45;color:#c7d2e4}
-  .chips{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  .card p{font-size:18px;line-height:1.5;color:#c7d2e4}
+  .chips{display:flex;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.1);flex-wrap:wrap}
   .chips span{font-size:14px;padding:3px 12px;border-radius:6px;background:rgba(255,255,255,.07);color:var(--muted)}
   .dots{display:flex;gap:7px;align-items:center}
   [data-fx="dot"] > .slide{display:block;height:9px;width:calc(9px + 17px * var(--p));border-radius:5px;
     background:color-mix(in srgb,var(--gold) calc(var(--p) * 100%),rgba(255,255,255,.2))}
 
   /* ---------- Announcements ---------- */
-  .ann{flex:1}
+  .ann{flex:1;direction:rtl;text-align:right}
   .list{flex:1;min-height:0}
   .page{display:flex;flex-direction:column;gap:12px;justify-content:flex-start}
-  .note{flex:1 1 0;max-height:170px;border-radius:14px;padding:10px 16px;background:rgba(255,255,255,.045);border-left:5px solid var(--blue);
-    display:flex;flex-direction:column;justify-content:center;gap:4px;min-height:0}
-  .note.urgent{background:linear-gradient(90deg,rgba(239,106,106,.18),rgba(239,106,106,.04));border-left-color:var(--red)}
-  .note.change{border-left-color:var(--amber)}
+  .note{flex:1 1 0;max-height:170px;border-radius:14px;padding:10px 16px;background:rgba(255,255,255,.045);border-right:5px solid var(--blue);
+    display:flex;flex-direction:column;justify-content:center;gap:4px;min-height:0;
+    font-family:"Noto Kufi Arabic","Noto Naskh Arabic",Tahoma,sans-serif}
+  .note.urgent{background:linear-gradient(270deg,rgba(239,106,106,.18),rgba(239,106,106,.04));border-right-color:var(--red)}
+  .note.change{border-right-color:var(--amber)}
   .note .top{display:flex;align-items:center;gap:10px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
   .tag{padding:2px 10px;border-radius:5px;font-weight:700;font-size:11px;color:#10213f;background:var(--blue)}
   .urgent .tag{background:var(--red);color:#fff}.change .tag{background:var(--amber)}
-  .note .top .d{margin-left:auto;letter-spacing:.02em;text-transform:none;font-size:14px}
+  .note .top .d{margin-right:auto;letter-spacing:.02em;text-transform:none;font-size:14px}
   .note h4{font-size:19px;font-weight:600;line-height:1.2}
   .note p{font-size:15px;color:#b4c1d6;line-height:1.35}
 
@@ -172,8 +191,9 @@
   /* ---------- Music title card (shown briefly when a track starts) ---------- */
   .music-title{position:absolute;z-index:30;display:flex;align-items:center;gap:14px;max-width:640px;
     padding:12px 18px;border-radius:14px;background:rgba(8,17,31,.88);border:1px solid rgba(212,168,75,.45);
-    box-shadow:0 12px 34px rgba(0,0,0,.38);visibility:hidden;opacity:0;pointer-events:none}
-  .music-title[data-on="1"]{visibility:visible;opacity:1}
+    box-shadow:0 12px 34px rgba(0,0,0,.38);visibility:hidden;opacity:0;pointer-events:none;
+    transform:translateX(120%);will-change:transform,opacity}
+  .music-title[data-on="1"]{visibility:visible}
   .music-title[data-pos="top-left"]{top:108px;left:36px}
   .music-title[data-pos="top-right"]{top:108px;right:36px}
   .music-title[data-pos="bottom-left"]{bottom:56px;left:36px}
@@ -184,6 +204,52 @@
   .music-title small{font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--gold2)}
   .music-title strong{font-size:24px;font-weight:600;line-height:1.25;overflow:hidden;
     text-overflow:ellipsis;white-space:nowrap}
+
+  /* Content-scale pass: panel boxes keep their grid positions; only their contents shrink. */
+  main .ptitle{font-size:14px;gap:9px;margin-bottom:9px}
+  main .ptitle svg{width:19px;height:19px}
+  main .ptitle em{font-size:12px}
+  main .ann-title{font-size:17px}
+  main .ann .empty-state p{font-size:15px}
+  main .tt-panel .ptitle{font-size:17px}
+  main .tt-panel .ptitle em{font-size:13px}
+  main .tabs{gap:6px;margin-bottom:9px}
+  main .tab{font-size:14px;padding:8px 0}
+  main .tt{gap:8px}
+  main .row{gap:15px;padding:8px 14px}
+  main .row .s{font-size:18px}
+  main .row .s small{font-size:14px}
+  main .row .s small svg{width:17px;height:17px}
+  main .row .t{font-size:18px}
+  main .row .t small{font-size:11px}
+  main .video{padding:13px}
+  main .vinfo{padding:46px 20px 14px}
+  main .vinfo small{font-size:11px}
+  main .vinfo h2{font-size:25px}
+  main .vinfo p{font-size:13px}
+  main .card{grid-template-columns:90px 1fr;gap:22px;padding:22px}
+  main .avatar{width:90px;height:118px;font-size:28px}
+  main .card .info{padding-left:20px}
+  main .card .info::before{height:54px}
+  main .card h3{font-size:26px}
+  main .badge{font-size:13px;margin:6px 0 10px}
+  main .card p{font-size:16px}
+  main .chips{gap:6px;margin-top:12px;padding-top:10px}
+  main .chips span{font-size:12px;padding:3px 9px}
+  main .note{max-height:148px;padding:8px 12px}
+  main .note .top{font-size:10px;gap:8px}
+  main .note .top .d{font-size:12px}
+  main .tag{font-size:9px;padding:2px 8px}
+  main .note h4{font-size:16px}
+  main .note p{font-size:13px}
+  main .quote .mark{font-size:86px}
+  main .qar{font-size:20px}
+  main .qen{font-size:13px}
+  main .qau{font-size:14px}
+  main .qau span{font-size:12px}
+  main .empty-state{gap:10px;padding:16px}
+  main .empty-state svg{width:34px;height:34px}
+  main .empty-state p{font-size:15px}
 </style>
 {% endraw %}
 </head>
@@ -251,9 +317,9 @@
           <div class="tt slide">
             {% for r in s.rows[:4] %}
             <div class="row">
-              <div class="t">{{ r.start }}<small>to {{ r.end }}</small></div>
-              <div class="s">{{ r.subject }}
-                <small><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>{{ r.room }}</small>
+              <div class="t"><span class="start">{{ r.start }}</span><small>{{ timetable.to_text|default('to') }} {{ r.end }}</small></div>
+              <div class="s"><span class="subject">{{ r.subject }}</span>
+                <small><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg><span>{{ r.room }}</span></small>
               </div>
             </div>
             {% endfor %}
@@ -290,6 +356,7 @@
     <!-- ======================= CENTER ======================= -->
     <div class="col">
       <section class="panel video">
+        <div class="video-frame"></div>
         <div class="screen">
           <!-- Keep this element transparent in render mode: ffmpeg places the media track here. -->
           <div class="video-slot{% if not has_media %} placeholder{% endif %}" data-video-slot>
@@ -307,7 +374,6 @@
           <div class="voverlay stack" data-carousel="media">
             {% for item in media %}
             <div class="vslide slide">
-              <div class="live"><i></i> {{ item.badge }}</div>
               <div class="vinfo">
                 <small>{{ item.category }}</small>
                 <h2>{{ item.title }}</h2>
@@ -331,7 +397,7 @@
           {% for p in staff.members %}
           <div class="card slide">
             {% if p.photo_url %}<img class="avatar" src="{{ p.photo_url }}" alt="">{% else %}<div class="avatar">{{ p.initials }}</div>{% endif %}
-            <div>
+            <div class="info">
               <h3>{{ p.name }}</h3>
               <span class="badge">{{ p.title }}</span>
               <p>{{ p.bio }}</p>
@@ -348,7 +414,7 @@
       <section class="panel ann">
         <div class="ptitle">
           <svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>
-          {{ announcements.title }}
+          <span class="ann-title">{{ announcements.title }}</span>
           {% if announcements.pages|length > 1 %}
           <div class="dots" data-carousel="ann" data-fx="dot">{% for pg in announcements.pages %}<i class="slide"></i>{% endfor %}</div>
           {% elif announcements.pages %}<em>{{ announcements.subtitle }}</em>{% endif %}
@@ -501,18 +567,84 @@
     }
     var mt = (((tt % mcycle) + mcycle) % mcycle), i = 0, macc = 0;
     while(i < n-1 && mt >= macc + dwells[i] - 1e-7){ macc += dwells[i]; i++; }
-    var on = (mt - macc) < (music.title_duration || 0) - 1e-9;
-    return on ? {i:i,on:true} : {i:-1,on:false};
+    var u = mt - macc;
+    var on = u < (music.title_duration || 0) - 1e-9;
+    return on ? {i:i,on:true,u:u} : {i:-1,on:false,u:0};
+  }
+
+  /* Virtual-time slide animation. No CSS transition here: the renderer screenshots
+     unique states out of order, so the animation must depend only on t. */
+  var MUSIC_SLIDE = 0.4;
+  function musicSlide(t){
+    var s = musicState(t);
+    if(s.i < 0) return {on:false,p:0};
+    var dur = music.title_duration || 0;
+    if(dur <= 0) return {on:false,p:0};
+    var a = Math.min(MUSIC_SLIDE, dur/2);
+    var u = Math.max(0, Math.min(dur, s.u));
+    var p;
+    if(u < a) p = 1 - Math.pow(1 - u/a, 3);                  // ease in from the right
+    else if(u > dur - a) p = 1 - Math.pow(1 - (dur-u)/a, 3); // ease back out to the right
+    else p = 1;
+    return {on:true,p:p};
   }
 
   function applyMusic(t){
     var el = document.getElementById('music-title');
     if(!el) return;
-    var s = musicState(t);
-    if(s.i < 0){ el.setAttribute('data-on','0'); return; }
+    var s = musicState(t), a = musicSlide(t);
+    if(!a.on){
+      el.setAttribute('data-on','0');
+      el.style.opacity = '0';
+      el.style.transform = 'translateX(120%)';
+      return;
+    }
     var text = document.getElementById('music-title-text');
     if(text) text.textContent = (music.titles && music.titles[s.i]) || '';
     el.setAttribute('data-on','1');
+    el.style.opacity = String(a.p);
+    el.style.transform = 'translateX('+((1-a.p)*120).toFixed(3)+'%)';
+  }
+
+  /* Background colour drift, driven by virtual time so render output stays stable.
+     It eases into a new tint during the first 0.8s of each stage, then holds —
+     that keeps frame dedupe effective for the rest of the stage. */
+  var BG_STOPS = [
+    {a:'#17315c', b:'#12294d', base:'#0a1424'},
+    {a:'#1a3563', b:'#142c50', base:'#0b1527'},
+    {a:'#1b3966', b:'#132e54', base:'#0a1629'},
+    {a:'#193460', b:'#152b4f', base:'#0b1628'},
+    {a:'#1c3865', b:'#112a4d', base:'#0a1526'}
+  ];
+  var BG_BLEND = 0.8, lastBgKey = '';
+  function mixHex(a,b,t){
+    var x=parseInt(a.slice(1),16), y=parseInt(b.slice(1),16), out=[], i;
+    for(i=2;i>=0;i--){
+      var shift=i*8, av=(x>>shift)&255, bv=(y>>shift)&255;
+      out.push(Math.round(av+(bv-av)*t));
+    }
+    return 'rgb('+out.join(',')+')';
+  }
+  function backgroundState(t){
+    var step = (CFG.duration || 50) / BG_STOPS.length;
+    var k = Math.floor(t / step);
+    var idx = ((k % BG_STOPS.length) + BG_STOPS.length) % BG_STOPS.length;
+    var u = t - k*step;
+    var p = u < BG_BLEND ? 1 - Math.pow(1 - Math.max(0,u)/BG_BLEND, 3) : 1;
+    return {idx:idx, p:p};
+  }
+  function backgroundKey(s){ return s.idx+':'+(s.p>=1?'h':Math.round(s.p*1000)); }
+  function applyBackground(t){
+    var s = backgroundState(t), key = backgroundKey(s);
+    if(key === lastBgKey) return;
+    lastBgKey = key;
+    var bg = document.getElementById('bg');
+    if(!bg) return;
+    var from = BG_STOPS[(s.idx - 1 + BG_STOPS.length) % BG_STOPS.length], to = BG_STOPS[s.idx];
+    bg.style.background =
+      'radial-gradient(1200px 700px at 80% -10%,'+mixHex(from.a,to.a,s.p)+' 0%,transparent 60%),'+
+      'radial-gradient(900px 600px at 0% 110%,'+mixHex(from.b,to.b,s.p)+' 0%,transparent 60%),'+
+      mixHex(from.base,to.base,s.p);
   }
 
   var kiosk = window.kiosk = {
@@ -521,6 +653,7 @@
     setTime:function(t){
       for(var name in groups) apply(groups[name],t);
       applyMusic(t);
+      applyBackground(t);
       hooks.forEach(function(fn){fn(t);});
     },
     signature:function(t){
@@ -529,8 +662,9 @@
         var s = state(groups[name],t), moving = s.atEnd ? s.outT : s.inT;
         parts.push(name+':'+s.i+':'+(moving?Math.round(s.local*1000):'h'));
       });
-      var ms = musicState(t);
-      parts.push('music:'+ms.i+':'+(ms.on?'1':'0'));
+      var ms = musicState(t), ma = musicSlide(t);
+      parts.push('music:'+ms.i+':'+(ms.on?'1':'0')+':'+(ma.on?Math.round(ma.p*1000):'h'));
+      parts.push('bg:'+backgroundKey(backgroundState(t)));
       kiosk.sigExtra.forEach(function(fn){parts.push(String(fn(t)));});
       return parts.join('|');
     },
@@ -580,15 +714,24 @@
     st.style.top  = (innerHeight-1080*s)/2+'px';
   }
 
-  /* Cut a rounded hole in the background layer exactly where the video slot is. */
+  /* Rounded-rectangle subpath used by both clip paths below. */
+  function roundRectPath(x,y,w,h,c){
+    return 'M'+(x+c)+' '+y+'H'+(x+w-c)+'A'+c+' '+c+' 0 0 1 '+(x+w)+' '+(y+c)+
+           'V'+(y+h-c)+'A'+c+' '+c+' 0 0 1 '+(x+w-c)+' '+(y+h)+'H'+(x+c)+
+           'A'+c+' '+c+' 0 0 1 '+x+' '+(y+h-c)+'V'+(y+c)+'A'+c+' '+c+' 0 0 1 '+(x+c)+' '+y+'Z';
+  }
+
+  /* Cut a matching 16px hole in the page background and in the media frame.
+     The frame is a clipped ring, not a spread shadow, so its outer corner stays 16px. */
   function punch(){
     var st = document.getElementById('stage'), bg = document.getElementById('bg');
+    var frame = document.querySelector('.video-frame');
     var sr = st.getBoundingClientRect(), r = document.querySelector('[data-video-slot]').getBoundingClientRect();
-    var k = sr.width/1920, x=(r.left-sr.left)/k, y=(r.top-sr.top)/k, w=r.width/k, h=r.height/k, c=12;
-    var d = 'M0 0H1920V1080H0Z M'+(x+c)+' '+y+'H'+(x+w-c)+'A'+c+' '+c+' 0 0 1 '+(x+w)+' '+(y+c)+
-            'V'+(y+h-c)+'A'+c+' '+c+' 0 0 1 '+(x+w-c)+' '+(y+h)+'H'+(x+c)+
-            'A'+c+' '+c+' 0 0 1 '+x+' '+(y+h-c)+'V'+(y+c)+'A'+c+' '+c+' 0 0 1 '+(x+c)+' '+y+'Z';
-    bg.style.clipPath = 'path(evenodd,"'+d+'")';
+    var fr = frame.getBoundingClientRect();
+    var k = sr.width/1920, x=(r.left-sr.left)/k, y=(r.top-sr.top)/k, w=r.width/k, h=r.height/k, c=16;
+    bg.style.clipPath = 'path(evenodd,"M0 0H1920V1080H0Z '+roundRectPath(x,y,w,h,c)+'")';
+    var fx=(fr.left-sr.left)/k, fy=(fr.top-sr.top)/k, fw=fr.width/k, fh=fr.height/k;
+    frame.style.clipPath = 'path(evenodd,"'+roundRectPath(0,0,fw,fh,c)+' '+roundRectPath(x-fx,y-fy,w,h,c)+'")';
   }
 
   init();

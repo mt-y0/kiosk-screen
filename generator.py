@@ -56,10 +56,10 @@ DEFAULTS = {
     },
     "music": {
         "path": "", "items": [], "title_duration": 2.0, "title_position": "top-left",
-        "show_title": True, "title_label": "NOW PLAYING",
+        "show_title": True, "title_label": "NOW PLAYING", "pause_fade": 0.4,
     },
-    "timetable": {"title": "Weekly Timetable", "subtitle": "", "dwell": 8, "transition": 0.6,
-                  "effect": "slide", "offset": 0, "stages": []},
+    "timetable": {"title": "Weekly Timetable", "subtitle": "", "to_text": "to", "dwell": 8,
+                  "transition": 0.6, "effect": "slide", "offset": 0, "stages": []},
     "staff": {"title": "Faculty Members", "dwell": 8, "transition": 0.8, "effect": "fade",
               "offset": 0, "members": []},
     "announcements": {"title": "Announcements", "subtitle": "", "per_page": 5, "dwell": 15,
@@ -354,13 +354,14 @@ def finalize_music(d: dict, fps, warnings: list) -> None:
     show_title = bool(m.get("show_title", True))
     pos_raw = str(m.get("title_position", "top-left"))
     title_duration_raw = m.get("title_duration", 2)
+    pause_fade_raw = m.get("pause_fade", 0.4)
 
     m.update({
         "active": False, "items": [], "dwells": [], "titles": [], "cycle": 0.0,
         "show_title": False, "title_duration": 0.0, "title_position": "top-left",
         "title_label": title_label,
         "has_video": has_video, "media_slots": [], "music_offsets": [],
-        "media_cycle": 0.0, "music_span": 0.0, "fade": 0.0,
+        "media_cycle": 0.0, "music_span": 0.0, "fade": 0.0, "pause_fade": 0.0,
     })
     d["music_cycle"] = 0.0
     if not items:
@@ -390,6 +391,18 @@ def finalize_music(d: dict, fps, warnings: list) -> None:
         warnings.append("music.title_duration is 0; the title card is disabled")
         show_title = False
 
+    # A short fade makes the pause sound deliberate instead of like a hard stop
+    # and restart. Keep it no longer than half the shortest media slot so both
+    # sides of a video boundary have room to fade.
+    pause_fade = 0.0
+    if has_video and media:
+        pause_fade = snap_seconds(pause_fade_raw, fps, warnings, "music.pause_fade")
+        limit = min(it["dwell"] for it in media) / 2.0
+        if pause_fade > limit:
+            warnings.append(f"music.pause_fade ({pause_fade:g}s) is longer than half the shortest "
+                             f"media slot ({limit:g}s); clamping it")
+            pause_fade = snap_seconds(limit, fps, [], "music.pause_fade")
+
     # The music clock only advances over non-video slots. Video slots keep the
     # offset they inherited, so the next image resumes from the very same point.
     offsets, music_time = [], 0.0
@@ -415,6 +428,7 @@ def finalize_music(d: dict, fps, warnings: list) -> None:
         "media_cycle": float(d.get("media_cycle", 0.0)),
         "music_span": music_time,
         "fade": float(d.get("media_fade", 0.0)),
+        "pause_fade": pause_fade,
     })
     d["music_cycle"] = m["cycle"]
 
@@ -570,12 +584,22 @@ def loop_report(d: dict, duration: float, fps) -> tuple[list, list]:
             videos = sum(1 for s in slots if s.get("video"))
             span = float(music.get("music_span", 0.0))
             if span > 0:
-                ok = cycle > 0 and abs(span / cycle - round(span / cycle)) <= 1e-6
-                suffix = f", {int(round(span / cycle))} cycle(s)" if ok else ""
+                media_cycle = float(d.get("media_cycle", 0.0))
+                repeats = 1
+                if media_cycle > 0 and abs(duration / media_cycle - round(duration / media_cycle)) <= 1e-6:
+                    repeats = max(1, int(round(duration / media_cycle)))
+                image_total = repeats * span
+                ok = cycle > 0 and abs(image_total / cycle - round(image_total / cycle)) <= 1e-6
+                suffix = f", {int(round(image_total / cycle))} cycle(s)" if ok else ""
                 lines.append(f"          pauses in {videos} video slot(s); {span:g}s of music per "
-                             f"media cycle{suffix}  {'OK' if ok else 'NOT a multiple of music cycle'}")
+                             f"media cycle, {image_total:g}s over {repeats} media cycle(s){suffix}  "
+                             f"{'OK' if ok else 'NOT a multiple of music cycle'}")
+                pause_fade = float(music.get("pause_fade", 0.0))
+                if pause_fade > 0:
+                    lines.append(f"          {pause_fade:g}s audio fade at every video boundary "
+                                 "(music holds its position while paused)")
                 if not ok:
-                    warns.append(f"non-video media time ({span:g}s per media cycle) is not a multiple "
+                    warns.append(f"total non-video media time ({image_total:g}s) is not a multiple "
                                  f"of the music cycle ({cycle:g}s): music will cut at the loop seam")
                 if music.get("show_title"):
                     lines.append(f"          '{music.get('title_label', 'NOW PLAYING')}' title for "
@@ -624,6 +648,7 @@ def render_html(d: dict, preview: bool, template: str, out_path: Path, duration:
             "media_cycle": float(m.get("media_cycle", 0)),
             "music_span": float(m.get("music_span", 0)),
             "fade": float(m.get("fade", 0)),
+            "pause_fade": float(m.get("pause_fade", 0)),
         },
     }
     html = env.get_template(template).render(preview=preview, **ctx)
@@ -888,12 +913,15 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
     if combined:
         # Mixed playlist: video slots use their own audio while the music clock is
         # paused; image slots trim from the music position they inherit, so the next
-        # image slot resumes from exactly where the music stopped.
+        # image slot resumes from exactly where the music stopped. A short fade at
+        # each video boundary makes it sound like a pause instead of a hard cut.
         cycle = float(music_cfg["cycle"])
         offsets = list(music_cfg.get("music_offsets", []))
         while len(offsets) < len(media):
             offsets.append(0.0)
         fade_audio = fade > 0 and len(media) > 1
+        pause_fade = float(music_cfg.get("pause_fade", 0.0))
+        smooth = pause_fade > 0
         seg_durs = [(it["dwell"] if (fade_audio and idx == 0) else it["dwell"] + fade)
                     for idx, it in enumerate(media)]
 
@@ -969,6 +997,30 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
             return (f"{pad}atrim=start={max(0.0, start):.6f}:duration={duration:.6f},"
                     f"asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo")
 
+        def prev_type(index: int) -> str:
+            return media[index - 1]["type"] if index > 0 else media[-1]["type"]
+
+        def next_type(index: int) -> str:
+            return media[index + 1]["type"] if index + 1 < len(media) else media[0]["type"]
+
+        def fade_in_at(start: float, duration: float) -> str:
+            """Silent until `start`, then a linear ramp to full volume."""
+            end = start + duration
+            expr = (f"if(lt(t,{start:.6f}),0,"
+                    f"if(lt(t,{end:.6f}),(t-{start:.6f})/{duration:.6f},1))")
+            return f",volume=volume='{expr}':eval=frame"
+
+        def add_pause_fades(filt: str, index: int, it: dict) -> str:
+            if not smooth:
+                return filt
+            start = 0.0 if index == 0 else fade
+            end = start + it["dwell"]
+            if prev_type(index) != it["type"]:
+                filt += fade_in_at(start, pause_fade)
+            if next_type(index) != it["type"]:
+                filt += f",afade=t=out:st={max(0.0, end - pause_fade):.6f}:d={pause_fade:.6f}"
+            return filt
+
         for rep in range(repeats):
             audio_segments = []
             for idx, it in enumerate(media):
@@ -982,11 +1034,15 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
                             f"aformat=sample_rates=48000:channel_layouts=stereo")
                 if fade_audio:
                     if idx == 0:
-                        filt += f",afade=t=out:st={max(0.0, it['dwell'] - fade):.6f}:d={fade:.6f}"
+                        if not smooth or prev_type(idx) == it["type"]:
+                            filt += f",afade=t=out:st={max(0.0, it['dwell'] - fade):.6f}:d={fade:.6f}"
                     else:
-                        filt += f",afade=t=in:st=0:d={fade:.6f}"
-                        if idx == len(media) - 1:
+                        if not smooth or prev_type(idx) == it["type"]:
+                            filt += f",afade=t=in:st=0:d={fade:.6f}"
+                        if idx == len(media) - 1 and (not smooth or next_type(idx) == it["type"]):
                             filt += f",afade=t=out:st={it['dwell']:.6f}:d={fade:.6f}"
+                filt = add_pause_fades(filt, idx, it)
+                if fade_audio:
                     delay = 0.0 if idx == 0 else cumulative[idx - 1] - fade
                     if delay > 0:
                         filt += f",adelay={int(round(delay * 1000))}:all=1"
@@ -996,16 +1052,20 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
 
             if fade_audio:
                 wrap_delay = d["media_cycle"] - fade
-                if media[0]["type"] == "image":
+                first = media[0]
+                wrap_same = not smooth or prev_type(0) == first["type"]
+                if first["type"] == "image":
                     wrap_src = music_source(rep * music_span + music_span, fade)
-                    wrap_filt = (f"afade=t=in:st=0:d={fade:.6f},"
-                                 f"adelay={int(round(wrap_delay * 1000))}:all=1")
+                    if wrap_same:
+                        wrap_filt = f"afade=t=in:st=0:d={fade:.6f}"
+                    else:
+                        wrap_filt = "volume=0"
                 else:
                     wrap_src = video_source(0, fade)
                     wrap_filt = (f"atrim=duration={fade:.6f},asetpts=PTS-STARTPTS,"
-                                 f"aformat=sample_rates=48000:channel_layouts=stereo,"
-                                 f"afade=t=in:st=0:d={fade:.6f},"
-                                 f"adelay={int(round(wrap_delay * 1000))}:all=1")
+                                 f"aformat=sample_rates=48000:channel_layouts=stereo")
+                    wrap_filt += (f",afade=t=in:st=0:d={fade:.6f}" if wrap_same else ",volume=0")
+                wrap_filt += f",adelay={int(round(wrap_delay * 1000))}:all=1"
                 chains.append(f"{wrap_src}{wrap_filt}[ca{rep}_w]")
                 audio_segments.append(f"ca{rep}_w")
                 chains.append("".join(f"[{s}]" for s in audio_segments)

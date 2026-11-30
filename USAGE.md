@@ -206,7 +206,7 @@ Rules:
 
 ### Background music (pauses for video)
 
-Add `music.items` to play named tracks in the centre-window soundtrack. During a video slot the video's own audio is used and the music clock **pauses**; when the next image appears, music resumes from the exact point where it stopped. A muted video (`audio: false`) or a clip with no audio stream gets silence — the music is still paused for that slot. With an images-only (or empty) playlist, music simply plays continuously.
+Add `music.items` to play named tracks in the centre-window soundtrack. During a video slot the video's own audio is used and the music clock **pauses**; when the next image appears, music resumes from the exact point where it stopped. A short `pause_fade` (default `0.4s`) fades the audio out before a video and back in when music resumes, so it sounds like a pause instead of a stop/restart. Set `pause_fade` to `0` for a hard cut. A muted video (`audio: false`) or a clip with no audio stream gets silence — the music is still paused for that slot. With an images-only (or empty) playlist, music simply plays continuously.
 
 ```json
 "music": {
@@ -217,11 +217,12 @@ Add `music.items` to play named tracks in the centre-window soundtrack. During a
   "title_duration": 2,
   "title_position": "top-right",
   "show_title": true,
-  "title_label": "NOW PLAYING"
+  "title_label": "NOW PLAYING",
+  "pause_fade": 0.4
 }
 ```
 
-This plays 30s of the first track, then 45s of the second, then starts again. For each track the title appears for 2s and then disappears — but never during a video slot. The cycle is `30 + 45 = 75s`. With images only, choose a loop duration that is a multiple of 75 (for example 150s). With videos in the playlist, the *total dwell of the image slots in one media cycle* should be a multiple of 75 instead: those are the only seconds the music clock consumes. `--check` prints the exact number.
+This plays 30s of the first track, then 45s of the second, then starts again. For each track the title appears for 2s and then disappears — but never during a video slot. The cycle is `30 + 45 = 75s`. With images only, choose a loop duration that is a multiple of 75 (for example 150s). With videos in the playlist, the *total dwell of all image slots over the whole loop* should be a multiple of 75 instead: those are the only seconds the music clock consumes. `--check` prints the exact number.
 
 Rules:
 
@@ -230,6 +231,7 @@ Rules:
 - `dwell` is optional. Leave it out to use the file's own duration (probed with `ffprobe` and rounded to whole frames). Set it to loop a short file or cut a long one.
 - `title_duration` is seconds (`2` or `5` are typical). It is clamped to the shortest track and `0` disables the card. `show_title: false` also hides it.
 - `title_position` is one of `top-left`, `top-right`, `bottom-left`, `bottom-right` (underscores/spaces are accepted too). `title_label` is the small caption above the title.
+- `pause_fade` is seconds of audio fade at every video/image boundary. It defaults to `0.4`, is capped at half the shortest media slot, and `0` turns it off. It changes only the volume ramp; the music clock still holds its exact position while the video plays.
 - The title is part of the generated frame state, so dedupe keeps every appearance/disappearance. It is hidden for the whole video slot and follows the paused music clock afterwards, so a 2s title means 2s of *music*, not wall-clock time. The live preview shows the card but does not play the audio (browser autoplay rules); the MP4s do.
 
 ### Timing knobs
@@ -286,7 +288,7 @@ Progress bars appear while rendering and encoding. On a machine with an NVIDIA G
 
 ## 6. Seamless loops, explained simply
 
-Every carousel repeats after `number of slides × dwell` seconds. For a clean seam, the total duration must be a multiple of all of them and of the media cycle (`sum of item dwells`). Music adds one extra rule: with images only, the total duration must also be a multiple of the music cycle (`sum of track dwells`); with videos, the image-only time per media cycle must be a multiple of it, since the clock pauses during clips. `--check` prints the safe numbers. If you set `main_video.cycles`, the generator works out the duration from the media playlist first (`cycles × sum(dwells)`), then checks the other carousels against it:
+Every carousel repeats after `number of slides × dwell` seconds. For a clean seam, the total duration must be a multiple of all of them and of the media cycle (`sum of item dwells`). Music adds one extra rule: with images only, the total duration must also be a multiple of the music cycle (`sum of track dwells`); with videos, the total image-only time over the whole loop must be a multiple of it, since the clock pauses during clips. `--check` prints the safe numbers. If you set `main_video.cycles`, the generator works out the duration from the media playlist first (`cycles × sum(dwells)`), then checks the other carousels against it:
 
 ```text
   tt      4 slides x 3.5s = 14s cycle  OK

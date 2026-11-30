@@ -50,7 +50,8 @@
     "title_duration": 2,
     "title_position": "top-left",
     "show_title": true,
-    "title_label": "NOW PLAYING"
+    "title_label": "NOW PLAYING",
+    "pause_fade": 0.4
   },
 
   "timetable": {
