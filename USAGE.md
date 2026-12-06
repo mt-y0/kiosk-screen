@@ -1,6 +1,6 @@
 # Using kiosk-screen — a hands-on guide
 
-This is the "teach me how to use it" document. If you want the implementation details instead, read [AGENT.md](AGENT.md).
+This is the "teach me how to use it" document. If you want the implementation details instead, read [CLAUDE.md](CLAUDE.md) and [docs/](docs/).
 
 ---
 
@@ -56,7 +56,7 @@ Open `data.json`. Every section maps to a part of the screen:
 
 | Section | Controls |
 | --- | --- |
-| `output` | fps, duration, 2K/4K sizes, codec, quality, GPU on/off |
+| `output` | output folder (`dir`) and file name (`basename`), fps, duration, 2K/4K sizes, codec, quality, GPU on/off, `pipeline` (`sections`/`full`), `section_sync` (`fit`/`lcm`/`longest`) |
 | `branding` | University / college / department names and the three header logos |
 | `date` | Auto date at generation time, or a fixed date |
 | `main_video` | The centre media window: one clip **or a playlist of videos/images** with per-item dwell, crossfade and cycle count; its empty-state text |
@@ -200,7 +200,7 @@ Rules:
 - `badge`, `category`, `title`, `description`, `fit` and `audio` are optional per item — anything you leave out is inherited from the top level of `main_video`.
 - A video shorter than its `dwell` loops inside its slot; a longer one is cut, so `--check` will warn you. With `fade`, the last fraction of the clip is borrowed from its next loop so the crossfade has real frames to blend.
 - `fade` is seconds of crossfade; it is clamped to the shortest `dwell` and ignored for a single media item. `transition` picks the ffmpeg xfade effect (`fade`, `dissolve`, `slideleft`, `wipeup`, …); default `fade`.
-- `cycles` is a positive integer. When set, it wins over `output.duration_seconds` and `--duration`: duration = `cycles × sum(dwells)`. Other carousels still need to divide that duration — `--check` tells you safe `dwell` values.
+- `cycles` is a positive integer. When set, it wins over `output.duration_seconds` and `--duration`: duration = `cycles × sum(dwells)`. With the default sections pipeline the other carousels are retimed to fit it; with `--pipeline full` they must divide it — `--check` tells you safe `dwell` values.
 - The old single `"path": "media/main.mp4"` still works — it is treated as one item that fills the whole loop. You do not have to migrate.
 - `audio` is taken from video items and now defaults to `true`. Set `audio: false` on a video if you deliberately want it muted — its slot then uses silence, and background music stays paused. Audio crossfades to match the picture when `fade` is set.
 
@@ -261,6 +261,8 @@ To add a new field, add it to `data.json` and print it in the template, e.g. `{{
 
 To change a carousel effect, either change `effect` in `data.json` or add a CSS rule keyed on `[data-fx="myfx"] > .slide` and use `"effect": "myfx"`.
 
+Moving parts must sit inside an element with `data-section="name"` (the timetable, quotes, media captions, staff, announcements panels and the music card already have one). The generator reads those boxes from the page each run, so you can move, resize or rearrange panels freely — just keep the attribute on any new panel that animates. See [docs/template.md](docs/template.md#sections-data-section).
+
 Do not put a background under `[data-video-slot]`. That rectangle must stay transparent — ffmpeg places the real video there. If the video looks black, something opaque is covering the hole.
 
 ---
@@ -280,6 +282,8 @@ python generator.py --workers 4          more parallel screenshot workers
 python generator.py --no-gpu             force CPU encoding
 python generator.py --no-dedupe          screenshot every frame (debug effects)
 python generator.py --data other.json    use a different data file
+python generator.py --pipeline full      legacy whole-frame renderer (default: sections)
+python generator.py --sync lcm           keep exact dwells (loop = LCM of all cycles)
 ```
 
 Progress bars appear while rendering and encoding. On a machine with an NVIDIA GPU the encoder switches to NVENC automatically; otherwise it prints `CPU fallback` and uses `libx264`/`libx265`.
@@ -287,6 +291,10 @@ Progress bars appear while rendering and encoding. On a machine with an NVIDIA G
 ---
 
 ## 6. Seamless loops, explained simply
+
+**Default (sections pipeline):** each moving panel is rendered once for its own cycle and looped by ffmpeg. The longest panel sets the video length and the other carousels get a slightly adjusted `dwell` so they repeat a whole number of times — the loop is always seamless. `--check` shows it, e.g. `timetable 5 x 10s = 50s -> dwell 12s = 60s, plays 2x (retimed)`. Want your exact dwells? Use `--sync lcm` (longer video). Details: [docs/pipelines.md](docs/pipelines.md).
+
+The rest of this section is how the legacy `--pipeline full` works:
 
 Every carousel repeats after `number of slides × dwell` seconds. For a clean seam, the total duration must be a multiple of all of them and of the media cycle (`sum of item dwells`). Music adds one extra rule: with images only, the total duration must also be a multiple of the music cycle (`sum of track dwells`); with videos, the total image-only time over the whole loop must be a multiple of it, since the clock pauses during clips. `--check` prints the safe numbers. If you set `main_video.cycles`, the generator works out the duration from the media playlist first (`cycles × sum(dwells)`), then checks the other carousels against it:
 
@@ -320,6 +328,14 @@ output/still_2k.png      created by --still
 ```
 
 `build/` and `output/` are gitignored. They are generated, never edited by hand.
+
+**Choosing the output folder and file name.** Set them in the data file; the file is `<dir>/<basename>_<resolution>.mp4` (`dir` is relative to the data file, or absolute):
+
+```json
+"output": { "dir": "/home/me/Videos/kiosk", "basename": "ece-week1" }
+```
+
+→ `/home/me/Videos/kiosk/ece-week1_2k.mp4` and `ece-week1_4k.mp4`. Keep separate data files (e.g. `test-data.json`) with their own `basename` so builds don't overwrite each other.
 
 ---
 

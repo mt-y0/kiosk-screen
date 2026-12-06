@@ -8,8 +8,10 @@
     python3 generator.py --res 4k        # only one resolution
     python3 generator.py --cycles 2      # duration = 2 × media playlist cycle
     python3 generator.py --fade 0.5      # override main_video.fade
+    python3 generator.py --pipeline full # legacy whole-frame renderer
+    python3 generator.py --sync lcm      # sections pipeline: exact LCM loop, no retiming
 
-See AGENT.md for the full documentation.
+See CLAUDE.md and docs/ for the full documentation.
 """
 from __future__ import annotations
 
@@ -39,6 +41,7 @@ DEFAULTS = {
         "dir": "output", "basename": "kiosk", "fps": 30, "duration_seconds": 40,
         "resolutions": {"2k": [2560, 1440], "4k": [3840, 2160]},
         "codec": "h264", "crf": 18, "preset": "medium", "gpu": True,
+        "pipeline": "sections", "section_sync": "fit",
     },
     "branding": {
         "university_name": "University Name", "college_name": "College of Engineering",
@@ -77,6 +80,8 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"}
 AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".oga", ".opus",
                   ".aiff", ".aif", ".wma"}
 TITLE_POSITIONS = {"top-left", "top-right", "bottom-left", "bottom-right"}
+PIPELINES = ("sections", "full")
+SECTION_SYNCS = ("fit", "lcm", "longest")
 
 
 # ----------------------------------------------------------------------------- progress
@@ -284,7 +289,8 @@ def media_transition_name(value) -> str:
     return name if re.fullmatch(r"[a-z0-9_]+", name) else "fade"
 
 
-def finalize_media(d: dict, duration_hint: float, fps, warnings: list, cycles: int = 0) -> float:
+def finalize_media(d: dict, duration_hint: float, fps, warnings: list, cycles: int = 0,
+                   check_duration: bool = True) -> float:
     """Resolve dwell/fade, build the media carousel config, and return the loop duration.
 
     When `cycles` is set, duration is derived from the playlist: cycles × sum(dwells).
@@ -297,7 +303,9 @@ def finalize_media(d: dict, duration_hint: float, fps, warnings: list, cycles: i
         if it["dwell"] is None:
             # A single legacy item used to fill the whole loop. With cycles, every item
             # needs its own slot, so fall back to the normal 8s default instead.
-            it["dwell"] = duration_hint if cycles <= 0 and len(real) <= 1 else 8.0
+            fill = cycles <= 0 and len(real) <= 1
+            it["_fill"] = fill                 # sections pipeline re-fits it to the final loop
+            it["dwell"] = duration_hint if fill else 8.0
         it["dwell"] = max(frame, snap_seconds(it["dwell"], fps, warnings, "media dwell"))
     d["has_media"] = bool(real)
     d["media_cycle"] = sum(it["dwell"] for it in items)
@@ -332,7 +340,7 @@ def finalize_media(d: dict, duration_hint: float, fps, warnings: list, cycles: i
     duration = cycles * d["media_cycle"] if cycles > 0 else duration_hint
     d["output"]["duration_seconds"] = duration
     cycle = d["media_cycle"]
-    if real and abs(duration / cycle - round(duration / cycle)) > 1e-6:
+    if check_duration and real and abs(duration / cycle - round(duration / cycle)) > 1e-6:
         warnings.append(f"duration ({duration:g}s) is not a multiple of the media cycle ({cycle:g}s): "
                         f"the media will cut at the loop seam")
     return duration
@@ -624,6 +632,109 @@ def loop_report(d: dict, duration: float, fps) -> tuple[list, list]:
     return lines, warns
 
 
+# ----------------------------------------------------------------------------- sections plan
+
+CAROUSEL_NAMES = {"tt": "timetable", "ann": "announcements"}
+
+
+def carousel_cycle(c: dict) -> float:
+    if c.get("dwells"):
+        return float(sum(c["dwells"]))
+    return c["count"] * float(c["dwell"])
+
+
+def lcm_int(values) -> int:
+    out = 1
+    for v in values:
+        out = out * v // math.gcd(out, v)
+    return out
+
+
+def plan_sections(d: dict, fps, sync: str, explicit, warnings: list) -> tuple[float, list]:
+    """Decide the loop length for the sections pipeline and, with sync=fit, retime carousels.
+
+    Every moving section is rendered for exactly one of its own cycles and looped by
+    ffmpeg, so the loop only has to be a whole multiple of each section cycle:
+      fit      loop = longest section; other carousels get a slightly different dwell so
+               they repeat a whole number of times inside it (default, shortest output)
+      lcm      loop = LCM of every cycle; dwells untouched (can get very long)
+      longest  loop = longest section; dwells untouched, others may jump at the seam
+    Media (unless it is a single fill-the-loop item) and music without video are
+    anchors: they are never retimed and the loop is rounded up to a multiple of them.
+    Everything is done in whole frames so the section clips tile the loop exactly.
+    """
+    fps_f = float(fps)
+
+    def frames(sec: float) -> int:
+        return max(1, int(round(float(sec) * fps_f)))
+
+    lines = []
+    car = {n: c for n, c in d["carousels"].items() if n != "media" and c["count"] > 1}
+    real = [it for it in d["media"] if it["type"] in ("video", "image")]
+    fill = any(it.get("_fill") for it in real)
+    anchors = {}
+    if real and not fill:
+        anchors["media"] = frames(d["media_cycle"])
+    m = d.get("music", {})
+    if m.get("active") and not m.get("has_video"):
+        anchors["music"] = frames(m["cycle"])
+    anchor = lcm_int(anchors.values()) if anchors else 0
+    cyc = {n: frames(carousel_cycle(c)) for n, c in car.items()}
+    every = list(cyc.values()) + list(anchors.values())
+
+    if explicit:
+        nd, how = frames(explicit), "fixed by --duration / main_video.cycles"
+    elif not every:
+        nd, how = frames(d["output"]["duration_seconds"]), "nothing moves; using output.duration_seconds"
+    elif sync == "lcm":
+        nd, how = lcm_int(every), "LCM of every section cycle"
+    else:
+        nd, how = max(every), "longest section"
+        if anchor and nd % anchor:
+            nd = -(-nd // anchor) * anchor
+            how += ", rounded up to a whole number of media/music cycles"
+    duration = nd / fps_f
+    if sync == "lcm" and duration > 900:
+        warnings.append(f"sync=lcm gives a {duration:g}s loop; consider --sync fit")
+    lines.append(f"Sections plan (sync={sync}): loop = {duration:g}s ({how})")
+
+    for n, c in car.items():
+        label = CAROUSEL_NAMES.get(n, n)
+        old_dwell, old_cyc = float(c["dwell"]), cyc[n] / fps_f
+        if nd % cyc[n] == 0:
+            lines.append(f"  {label:13s} {c['count']} x {old_dwell:g}s = {old_cyc:g}s, plays {nd // cyc[n]}x  OK")
+            continue
+        if sync != "fit":
+            lines.append(f"  {label:13s} {c['count']} x {old_dwell:g}s = {old_cyc:g}s  jumps at the seam")
+            warnings.append(f"{label} cycle ({old_cyc:g}s) does not divide the {duration:g}s loop: "
+                            "it will jump at the seam (use --sync fit or lcm)")
+            continue
+        k0 = max(1, round(nd / cyc[n]))
+        k = min((k for k in range(1, nd + 1) if nd % k == 0), key=lambda k: (abs(k - k0), k))
+        new_cyc = nd // k
+        new_dwell = new_cyc / fps_f / c["count"]
+        c["dwell"] = new_dwell
+        c["transition"] = min(float(c["transition"]), new_dwell)
+        cyc[n] = new_cyc
+        lines.append(f"  {label:13s} {c['count']} x {old_dwell:g}s = {old_cyc:g}s  ->  dwell {new_dwell:.4g}s "
+                     f"= {new_cyc / fps_f:g}s, plays {k}x  (retimed)")
+
+    for n, f in anchors.items():
+        ok = nd % f == 0
+        lines.append(f"  {n:13s} {f / fps_f:g}s cycle, plays {nd / f:g}x  {'OK' if ok else 'jumps at the seam'}")
+        if not ok:
+            warnings.append(f"{n} cycle ({f / fps_f:g}s) does not divide the {duration:g}s loop")
+
+    if fill:
+        for it in real:
+            it["dwell"] = duration
+        d["media_cycle"] = duration
+        d["carousels"]["media"]["dwells"] = [duration] * len(d["media"])
+        lines.append(f"  media         single item fills the {duration:g}s loop")
+    d["output"]["duration_seconds"] = duration
+    return duration, lines
+
+
 # ----------------------------------------------------------------------------- html
 
 def render_html(d: dict, preview: bool, template: str, out_path: Path, duration: float, fps) -> Path:
@@ -634,6 +745,7 @@ def render_html(d: dict, preview: bool, template: str, out_path: Path, duration:
     m = d.get("music", {})
     ctx["kiosk_cfg"] = {
         "preview": preview, "duration": duration, "fps": float(fps), "carousels": d["carousels"],
+        "static_bg": d.get("_pipeline") == "sections",
         "music": {
             "active": bool(m.get("active")),
             "show_title": bool(m.get("show_title")),
@@ -697,6 +809,45 @@ def probe(html_url: str, times: list, dedupe: bool):
     return rect, sigs
 
 
+def probe_sections(html_url: str, d: dict, fps, n_frames: int, dedupe: bool, warnings: list):
+    """Read the layout from the page itself: every dynamic [data-section], its box and its
+    carousels. Nothing about the layout is hard-coded here, so editing MOCKUP.html (moving,
+    resizing, adding panels) never breaks the generating sequence."""
+    from playwright.sync_api import sync_playwright
+    fps_f = float(fps)
+    m = d.get("music", {})
+    with sync_playwright() as p:
+        browser, page = _open_page(p, html_url, 1)
+        rect = page.evaluate("() => window.kiosk.slotRect()")
+        infos = page.evaluate("() => window.kiosk.sections()")
+        sections = []
+        for info in infos:
+            if not info["dynamic"]:
+                continue
+            periods = []
+            for g in info["groups"]:
+                c = d["carousels"].get(g)
+                if c and c["count"] > 1:
+                    periods.append(max(1, int(round(carousel_cycle(c) * fps_f))))
+            if info["music"] and m.get("active") and m.get("show_title"):
+                periods.append(n_frames)       # music clock pauses around videos: use the whole loop
+            if not periods:
+                continue
+            nf = lcm_int(periods)
+            if nf > n_frames:
+                warnings.append(f"section '{info['name']}' cycle is longer than the loop; it is cut at the seam")
+                nf = n_frames
+            elif n_frames % nf:
+                warnings.append(f"section '{info['name']}' ({nf / fps_f:g}s) does not divide the loop; "
+                                "it jumps at the seam")
+            times = [k / fps_f for k in range(nf)]
+            sigs = (page.evaluate("([n, ts]) => window.kiosk.sectionSignatures(n, ts)", [info["name"], times])
+                    if dedupe else [str(k) for k in range(nf)])
+            sections.append({**info, "frames": nf, "times": times, "sigs": sigs})
+        browser.close()
+    return rect, sections
+
+
 _PROGRESS = None
 
 
@@ -724,10 +875,33 @@ def render_unique(html_url: str, scale: float, jobs: list, out_dir: Path, worker
     out_dir.mkdir(parents=True, exist_ok=True)
     workers = max(1, min(workers, len(jobs)))
     chunks = [jobs[i::workers] for i in range(workers)]
-    args = [(html_url, scale, ch, str(out_dir)) for ch in chunks if ch]
+    run_pool(_worker, [(html_url, scale, ch, str(out_dir)) for ch in chunks if ch], len(jobs))
 
+
+def _section_worker(args):
+    """Screenshot section frames. Jobs: (section name or None for the base, t, out path, clip)."""
+    html_url, scale, jobs = args
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser, page = _open_page(p, html_url, scale)
+        current = ()
+        for section, t, out, clip in jobs:
+            if section != current:
+                page.evaluate("n => window.kiosk.isolate(n)", section)
+                current = section
+            page.evaluate("t => window.kiosk.setTime(t)", t)
+            extra = {"clip": clip} if clip else {}
+            page.screenshot(path=out, omit_background=True, type="png", **extra)
+            if _PROGRESS is not None:
+                with _PROGRESS.get_lock():
+                    _PROGRESS.value += 1
+        browser.close()
+    return len(jobs)
+
+
+def run_pool(worker, args: list, total: int):
     counter = Value("i", 0)
-    bar = ProgressBar("rendering", len(jobs))
+    bar = ProgressBar("rendering", total)
     stop = threading.Event()
 
     def monitor():
@@ -738,7 +912,7 @@ def render_unique(html_url: str, scale: float, jobs: list, out_dir: Path, worker
     if len(args) == 1:
         _init_progress(counter)
         bar.draw(0)
-        _worker(args[0])
+        worker(args[0])
         bar.draw(counter.value)
     else:
         watcher = threading.Thread(target=monitor, daemon=True)
@@ -747,7 +921,7 @@ def render_unique(html_url: str, scale: float, jobs: list, out_dir: Path, worker
             with ProcessPoolExecutor(
                 max_workers=len(args), initializer=_init_progress, initargs=(counter,)
             ) as ex:
-                futures = [ex.submit(_worker, a) for a in args]
+                futures = [ex.submit(worker, a) for a in args]
                 for future in as_completed(futures):
                     future.result()  # surface worker errors
         finally:
@@ -755,7 +929,7 @@ def render_unique(html_url: str, scale: float, jobs: list, out_dir: Path, worker
             watcher.join(timeout=1)
             bar.draw(counter.value)
     bar.finish()
-    print(f"    rendered {len(jobs)} unique frame(s) in {time.time() - t0:.1f}s")
+    print(f"    rendered {total} unique frame(s) in {time.time() - t0:.1f}s")
 
 
 # ----------------------------------------------------------------------------- ffmpeg
@@ -804,8 +978,13 @@ def media_fit_filter(w: int, h: int, fit: str) -> str:
 
 
 def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dict,
-           out_path: Path, still: bool, t: float = 0.0):
-    """Composite media/music under the transparent overlay, then encode."""
+           out_path: Path, still: bool, t: float = 0.0, layers: list | None = None):
+    """Composite media/music under the transparent overlay layer(s), then encode.
+
+    `layers` (sections pipeline): [{path, x, y}] stacked in order; each is looped
+    (`-loop 1`) so a short section clip repeats for the whole loop. Without it the
+    single full-frame sequence in `seq_dir` is used (full pipeline / stills).
+    """
     o = d["output"]
     fps_f = float(fps)
     s = W / DESIGN_W
@@ -836,8 +1015,14 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
     music_start = len(media)
     for it in music_items:
         cmd += ["-stream_loop", "-1", "-i", str(it["_path"])]
-    seq_input = music_start + len(music_items)
-    cmd += ["-framerate", str(fps_f), "-i", str(seq_dir / "%06d.png")]
+    layer_start = music_start + len(music_items)
+    if layers is None:
+        layers = [{"path": seq_dir / "%06d.png", "x": 0, "y": 0, "shortest": True}]
+    for layer in layers:
+        if not layer.get("shortest"):
+            cmd += ["-loop", "1"]
+        cmd += ["-framerate", str(fps_f), "-i", str(layer["path"])]
+    lavfi_start = layer_start + len(layers)
 
     chains = []
     repeats = min(200, max(1, math.ceil((n_frames / fps_f) / d["media_cycle"] - 1e-9))) if media else 0
@@ -894,10 +1079,15 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
             track = "track_cut"
         chains.append(f"color=c=black:s={W}x{H}:r={fps_f}[bg]")
         chains.append(f"[bg][{track}]overlay={x0}:{y0}[b1]")
-        chains.append(f"[b1][{seq_input}:v]overlay=0:0:format=auto:shortest=1[o]")
+        under = "b1"
     else:
         chains.append(f"color=c=black:s={W}x{H}:r={fps_f}[bg]")
-        chains.append(f"[bg][{seq_input}:v]overlay=0:0:format=auto:shortest=1[o]")
+        under = "bg"
+    for li, layer in enumerate(layers):
+        out = "o" if li == len(layers) - 1 else f"l{li}"
+        opts = ":shortest=1" if layer.get("shortest") else ""
+        chains.append(f"[{under}][{layer_start + li}:v]overlay={layer['x']}:{layer['y']}:format=auto{opts}[{out}]")
+        under = out
 
     audio_inputs = 0
     audio = (video_audio or music_audio) and not still
@@ -905,7 +1095,7 @@ def encode(d: dict, seq_dir: Path, W: int, H: int, fps, n_frames: int, rect: dic
     def silent_source(duration: float) -> str:
         nonlocal audio_inputs, cmd
         cmd += ["-f", "lavfi", "-t", f"{duration:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
-        src = f"[{seq_input + 1 + audio_inputs}:a]"
+        src = f"[{lavfi_start + audio_inputs}:a]"
         audio_inputs += 1
         return src
 
@@ -1266,6 +1456,62 @@ def build_one(name: str, size, d: dict, html_path: Path, args, duration: float, 
         shutil.rmtree(work, ignore_errors=True)
 
 
+def build_sections(name: str, size, d: dict, html_path: Path, args, fps, n_frames: int, rect1, sections):
+    """Sections pipeline: one static base PNG + one short looping clip per moving section."""
+    W, H = int(size[0]), int(size[1])
+    if W * DESIGN_H != H * DESIGN_W:
+        print(f"  ! {name}: {W}x{H} is not 16:9 — the layout will not fill the frame")
+    scale = W / DESIGN_W
+    work = ROOT / "build" / f"tmp_{name}"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+
+    base = work / "base.png"
+    jobs = [(None, 0.0, str(base), None)]
+    layers = [{"path": base, "x": 0, "y": 0}]
+    seqs = []
+    print(f"[{name}] {W}x{H} @ {fps}fps, {n_frames} frames, base + {len(sections)} moving section(s)")
+    for sec in sections:
+        r = sec["rect"]
+        # Snap to even device pixels: yuv420 overlay positions are rounded to even values.
+        x0 = int(math.floor(r["x"] * scale)) & ~1
+        y0 = int(math.floor(r["y"] * scale)) & ~1
+        x1 = min(W, int(math.ceil((r["x"] + r["w"]) * scale)))
+        y1 = min(H, int(math.ceil((r["y"] + r["h"]) * scale)))
+        clip = {"x": x0 / scale, "y": y0 / scale, "width": (x1 - x0) / scale, "height": (y1 - y0) / scale}
+        uniq, seq = work / sec["name"] / "unique", work / sec["name"] / "seq"
+        uniq.mkdir(parents=True)
+        seq.mkdir(parents=True)
+        ids, frame_ids = {}, []
+        for t, sg in zip(sec["times"], sec["sigs"]):
+            if sg not in ids:
+                ids[sg] = len(ids)
+                jobs.append((sec["name"], t, str(uniq / f"{ids[sg]:06d}.png"), clip))
+            frame_ids.append(ids[sg])
+        seqs.append((uniq, seq, frame_ids))
+        layers.append({"path": seq / "%06d.png", "x": x0, "y": y0})
+        print(f"    {sec['name']:13s} {x1 - x0}x{y1 - y0} at ({x0},{y0}), {sec['frames']} frames "
+              f"({sec['frames'] / float(fps):g}s cycle), {len(ids)} unique")
+
+    workers = max(1, min(args.workers, len(jobs)))
+    chunks = [jobs[i::workers] for i in range(workers)]
+    run_pool(_section_worker, [(html_path.resolve().as_uri(), scale, ch) for ch in chunks if ch], len(jobs))
+    for uniq, seq, frame_ids in seqs:
+        for k, sid in enumerate(frame_ids, start=1):
+            link_or_copy(uniq / f"{sid:06d}.png", seq / f"{k:06d}.png")
+
+    out_dir = d["_base"] / d["output"]["dir"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{d['output']['basename']}_{name}.mp4"
+    print(f"    encoding {out.name} ...")
+    t0 = time.time()
+    encode(d, work, W, H, fps, n_frames, rect1, out, still=False, layers=layers)
+    print(f"    done in {time.time() - t0:.1f}s -> {out}  ({out.stat().st_size / 1e6:.1f} MB)")
+    if not args.keep_temp:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def build_still(name: str, size, d: dict, html_path: Path, t: float, workers: int, rect1, fps):
     W, H = int(size[0]), int(size[1])
     work = ROOT / "build" / f"still_{name}"
@@ -1298,6 +1544,11 @@ def main():
     ap.add_argument("--no-dedupe", action="store_true", help="screenshot every frame (slow)")
     ap.add_argument("--no-gpu", action="store_true", help="disable GPU encoding even if a GPU is available")
     ap.add_argument("--keep-temp", action="store_true")
+    ap.add_argument("--pipeline", choices=PIPELINES,
+                    help="sections (default): render each moving section once and composite; "
+                         "full: legacy whole-frame render")
+    ap.add_argument("--sync", choices=SECTION_SYNCS,
+                    help="sections pipeline loop rule: fit (default), lcm or longest")
     args = ap.parse_args()
 
     warnings: list = []
@@ -1307,6 +1558,15 @@ def main():
         o["gpu"] = False
     if args.fade is not None:
         d["main_video"]["fade"] = args.fade
+    pipeline = args.pipeline or str(o.get("pipeline", "sections"))
+    if pipeline not in PIPELINES:
+        warnings.append(f"output.pipeline '{pipeline}' is unknown; using sections")
+        pipeline = "sections"
+    sync = args.sync or str(o.get("section_sync", "fit"))
+    if sync not in SECTION_SYNCS:
+        warnings.append(f"output.section_sync '{sync}' is unknown; using fit")
+        sync = "fit"
+    d["_pipeline"] = pipeline
 
     cycles = args.cycles if args.cycles is not None else d["main_video"].get("cycles", 0)
     try:
@@ -1324,8 +1584,17 @@ def main():
     fps = args.fps if args.fps is not None else o["fps"]
     if isinstance(fps, float) and fps == int(fps):
         fps = int(fps)
-    duration = finalize_media(d, duration_hint, fps, warnings, cycles=cycles)
+    duration = finalize_media(d, duration_hint, fps, warnings, cycles=cycles,
+                              check_duration=pipeline == "full")
     finalize_music(d, fps, warnings)
+    print(f"Pipeline: {pipeline}")
+    if pipeline == "sections":
+        explicit = duration if cycles > 0 else args.duration
+        had_fill = any(it.get("_fill") for it in d["media"])
+        duration, plan_lines = plan_sections(d, fps, sync, explicit, warnings)
+        if had_fill:
+            finalize_music(d, fps, [])     # media slot length changed; refresh the music clock
+        print("\n".join(plan_lines))
 
     lines, loop_warns = loop_report(d, duration, fps)
     warnings += loop_warns
@@ -1358,6 +1627,22 @@ def main():
         sys.exit("Playwright missing: pip install -r requirements.txt && playwright install chromium")
 
     n_frames = int(round(duration * float(fps)))
+    if pipeline == "sections" and args.still is None:
+        warns: list = []
+        try:
+            rect1, sections = probe_sections(html_path.resolve().as_uri(), d, fps, n_frames,
+                                             not args.no_dedupe, warns)
+        except Exception as e:
+            sys.exit(f"Could not probe the page sections in Chromium: {e}\n"
+                     "If Chromium is missing run: playwright install chromium")
+        for w in warns:
+            print(f"WARNING: {w}")
+        t0 = time.time()
+        for r in wanted:
+            build_sections(r, res[r], d, html_path, args, fps, n_frames, rect1, sections)
+        print(f"All done in {time.time() - t0:.1f}s")
+        return
+
     times = [k / float(fps) for k in range(n_frames)]
     try:
         rect1, sigs = probe(html_path.resolve().as_uri(), times, not args.no_dedupe)

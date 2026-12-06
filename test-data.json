@@ -1,0 +1,174 @@
+{
+  "output": {
+    "dir": "output",
+    "basename": "kiosk",
+    "fps": 60,
+    "duration_seconds": 200,
+    "resolutions": { "2k": [2560, 1440], "4k": [3840, 2160] },
+    "codec": "h264",
+    "crf": 18,
+    "preset": "medium",
+    "gpu": true,
+    "pipeline": "sections",
+    "section_sync": "fit"
+  },
+
+  "branding": {
+    "university_name": "Al-Qadisiyah University",
+    "college_name": "College of Engineering",
+    "department_name": "Electronics and Communication Engineering",
+    "department_name_ar": "هندسة الإلكترونيات والاتصالات",
+    "university_logo": "media/uni.png",
+    "college_logo": "media/college.png",
+    "department_logo": "media/dept.png"
+  },
+
+  "date": {
+    "mode": "fixed",
+    "weekday_format": "%A",
+    "date_format": "%d %B %Y",
+    "weekday": "Sunday",
+    "text": "06 December 2026"
+  },
+
+  "main_video": {
+    "path": "",
+    "items": [
+      {
+        "type": "image",
+        "path": "media/nomedia.jpeg",
+        "dwell": 40,
+        "badge": "STANDBY",
+        "category": "",
+        "title": "no media currently",
+        "description": "محمد will put some soon",
+        "fit": "cover"
+      }
+    ],
+    "cycles": 0,
+    "fade": 0,
+    "transition": "fade",
+    "badge": "NOW PLAYING",
+    "category": "",
+    "title": "",
+    "description": "",
+    "fit": "cover",
+    "audio": true,
+    "empty_badge": "STANDBY",
+    "empty_text": "No media available at the moment.",
+    "empty_description": ""
+  },
+
+  "music": {
+    "items": [],
+    "title_duration": 2,
+    "title_position": "top-left",
+    "show_title": false,
+    "title_label": "NOW PLAYING",
+    "pause_fade": 0.4
+  },
+
+  "timetable": {
+    "title": "الجدول الاسبوعي",
+    "subtitle": "الصباحي",
+    "dwell": 10,
+    "transition": 0.6,
+    "effect": "slide",
+    "offset": 0,
+    "to_text": "إلى",
+    "stages": [
+      {
+        "label": "الأولى A",
+        "rows": [
+          { "subject": "برمجة", "room": "مختبر الدوائر", "start": "8:30", "end": "10:10" },
+          { "subject": "م. دوائر كهربائية", "room": "مختبر الدوائر", "start": "10:30", "end": "12:10" },
+          { "subject": "برمجة", "room": "مختبر الحاسبات", "start": "12:30", "end": "14:10" }
+        ]
+      },
+      {
+        "label": "الأولى B",
+        "rows": [
+          { "subject": "اللغة الانكليزية", "room": "القاعة 19", "start": "8:30", "end": "10:10" },
+          { "subject": "م. برمجة", "room": "مختبر الحاسبات", "start": "10:30", "end": "12:10" },
+          { "subject": "برمجة", "room": "القاعة 26", "start": "12:30", "end": "14:10" }
+        ]
+      },
+      {
+        "label": "الثانية",
+        "rows": [
+          { "subject": "الكترونيك رقمي", "room": "القاعة 11", "start": "8:30", "end": "10:10" },
+          { "subject": "الكترونيك 1", "room": "القاعة 11", "start": "10:30", "end": "12:10" },
+          { "subject": "م. الكترونيك 1 (B)", "room": "مختبر الكترونيك", "start": "12:30", "end": "14:10" },
+          { "subject": "م. الكترونيك رقمي (A)", "room": "مختبر الدوائر", "start": "12:30", "end": "14:10" }
+        ]
+      },
+      {
+        "label": "الثالثة",
+        "rows": [
+          { "subject": "معمارية الحاسبة", "room": "قاعة 18", "start": "8:30", "end": "9:30" },
+          { "subject": "تحويل طاقة 1", "room": "قاعة 18", "start": "9:30", "end": "11:11" },
+          { "subject": "الكترونيك 3", "room": "قاعة 18", "start": "11:30", "end": "13:10" }
+        ]
+      },
+      {
+        "label": "الرابعة",
+        "rows": [
+          { "subject": "سيطرة 1", "room": "القاعة 19", "start": "8:30", "end": "11:11" },
+          { "subject": "نظرية معلومات", "room": "القاعة 19", "start": "11:30", "end": "13:10" },
+          { "subject": "مشروع تخرج", "room": "-", "start": "13:30", "end": "14:10" }
+        ]
+      }
+    ]
+  },
+
+  "staff": {
+    "title": "Our Academic Staff",
+    "dwell": 10,
+    "transition": 0.8,
+    "effect": "fade",
+    "offset": 0,
+    "members": []
+  },
+
+  "announcements": {
+    "title": "الإعلانات",
+    "subtitle": "",
+    "per_page": 4,
+    "dwell": 20,
+    "transition": 0.6,
+    "effect": "slide-up",
+    "offset": 0,
+    "empty_text": "لا توجد اعلانات حاليا",
+    "entries": []
+  },
+
+"quotes": {
+    "title_ar": "مقولات خالدة",
+    "subtitle": "Famous Quotes",
+    "dwell": 10,
+    "transition": 0.8,
+    "effect": "fade",
+    "offset": 0,
+    "empty_text": "No quotes available at the moment.",
+    "entries": [
+      { "ar": "الخيال أهم من المعرفة.", "en": "Imagination is more important than knowledge.", "author": "Albert Einstein", "role": "Physicist" },
+      { "ar": "قيمة كل امرئ ما يحسنه.", "en": "The worth of every person is measured by what they do well.", "author": "Imam Ali (AS)", "role": "Caliph & Sage" },
+      { "ar": "لا شيء في الحياة يدعو للخوف، بل للفهم فقط.", "en": "Nothing in life is to be feared, it is only to be understood.", "author": "Marie Curie", "role": "Physicist & Chemist" },
+      { "ar": "الناس أعداء ما جهلوا.", "en": "People are enemies of what they do not know.", "author": "Imam Ali (AS)", "role": "Caliph & Sage" },
+      { "ar": "إذا كنتُ قد رأيتُ أبعد، فلأنني وقفتُ على أكتاف العمالقة.", "en": "If I have seen further, it is by standing on the shoulders of giants.", "author": "Isaac Newton", "role": "Mathematician & Physicist" },
+      { "ar": "العلم خير من المال؛ العلم يحرسك وأنت تحرس المال.", "en": "Knowledge is better than wealth; knowledge guards you, while you have to guard wealth.", "author": "Imam Ali (AS)", "role": "Caliph & Sage" },
+      { "ar": "الحياة مثل ركوب الدراجة؛ لكي تحافظ على توازنك عليك أن تستمر في الحركة.", "en": "Life is like riding a bicycle. To keep your balance, you must keep moving.", "author": "Albert Einstein", "role": "Physicist" },
+      { "ar": "لا تستحِ من إعطاء القليل فإن الحرمان أقل منه.", "en": "Do not be ashamed of giving little, for refusing to give is even less.", "author": "Imam Ali (AS)", "role": "Caliph & Sage" },
+      { "ar": "الرحلة التي تمتد لألف ميل تبدأ بخطوة واحدة.", "en": "A journey of a thousand miles begins with a single step.", "author": "Lao Tzu", "role": "Philosopher" },
+      { "ar": "الدهر يومان: يوم لك ويوم عليك؛ فإن كان لك فلا تبطر، وإن كان عليك فاصبر.", "en": "Time consists of two days: one for you and one against you. When it is for you, do not be arrogant; when it is against you, be patient.", "author": "Imam Ali (AS)", "role": "Caliph & Sage" },
+      { "ar": "في منتصف الصعوبة تكمن الفرصة.", "en": "In the middle of difficulty lies opportunity.", "author": "Albert Einstein", "role": "Physicist" },
+      { "ar": "البقاء ليس للأقوى ولا للأذكى، بل للأكثر قدرة على التكيف مع التغيير.", "en": "It is not the strongest of the species that survives, nor the most intelligent, but the one most responsive to change.", "author": "Charles Darwin", "role": "Naturalist" }
+    ]
+  },
+  "footer": {
+    "website": "qu.edu.iq",
+    "center_text": "",
+    "email": "hayder.mazen@qu.edu.iq",
+    "phone": "07807168403"
+  }
+}

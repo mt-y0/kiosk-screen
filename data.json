@@ -8,7 +8,9 @@
     "codec": "h264",
     "crf": 18,
     "preset": "medium",
-    "gpu": true
+    "gpu": true,
+    "pipeline": "sections",
+    "section_sync": "fit"
   },
 
   "branding": {

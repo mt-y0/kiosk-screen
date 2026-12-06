@@ -203,7 +203,11 @@
   .music-title .mtext{display:flex;flex-direction:column;min-width:0}
   .music-title small{font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--gold2)}
   .music-title strong{font-size:24px;font-weight:600;line-height:1.25;overflow:hidden;
-    text-overflow:ellipsis;white-space:nowrap}
+    text-overflow:ellipsis;white-space:nowrap;min-height:1.25em} /* fixed height: the sections pipeline measures it once */
+
+  /* Sections pipeline: the generator hides everything except the section it is shooting
+     (or hides every dynamic section to shoot the static base layer). */
+  .kiosk-hide{opacity:0 !important}
 
   /* Content-scale pass: panel boxes keep their grid positions; only their contents shrink. */
   main .ptitle{font-size:14px;gap:9px;margin-bottom:9px}
@@ -302,7 +306,7 @@
   <main>
     <!-- ======================= LEFT ======================= -->
     <div class="col">
-      <section class="panel tt-panel">
+      <section class="panel tt-panel" data-section="timetable">
         <div class="ptitle">
           <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>
           {{ timetable.title }} <em>{{ timetable.subtitle }}</em>
@@ -328,7 +332,7 @@
         </div>
       </section>
 
-      <section class="panel quote">
+      <section class="panel quote" data-section="quotes">
         <div class="mark">“</div>
         <div class="ptitle" style="margin-bottom:10px">
           <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/></svg>
@@ -357,7 +361,7 @@
     <div class="col">
       <section class="panel video">
         <div class="video-frame"></div>
-        <div class="screen">
+        <div class="screen" data-section="media">
           <!-- Keep this element transparent in render mode: ffmpeg places the media track here. -->
           <div class="video-slot{% if not has_media %} placeholder{% endif %}" data-video-slot>
             {% if preview %}
@@ -385,7 +389,7 @@
         </div>
       </section>
 
-      <section class="panel staff">
+      <section class="panel staff" data-section="staff">
         <div class="ptitle" style="margin-bottom:12px">
           <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5c2.2.6 3.5 2.5 3.5 5.5"/></svg>
           {{ staff.title }}
@@ -411,7 +415,7 @@
 
     <!-- ======================= RIGHT ======================= -->
     <div class="col">
-      <section class="panel ann">
+      <section class="panel ann" data-section="announcements">
         <div class="ptitle">
           <svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>
           <span class="ann-title">{{ announcements.title }}</span>
@@ -449,7 +453,9 @@
     <span>✉ {{ footer.email }} &nbsp;·&nbsp; ☎ {{ footer.phone }}</span>
   </footer>
 
-  <div id="music-title" class="music-title" data-on="0"
+  <!-- data-section-band: shot as a full-width strip (the card slides in/out horizontally);
+       data-section-pad: extra CSS px (top right bottom left) so the drop shadow is captured. -->
+  <div id="music-title" class="music-title" data-on="0" data-section="music" data-section-band data-section-pad="24 0 48 0"
        data-pos="{{ music.title_position|default('top-left') }}">
     <span class="mnote">♪</span>
     <span class="mtext"><small>{{ music.title_label|default('NOW PLAYING') }}</small>
@@ -468,6 +474,10 @@
      kiosk.slotRect()        -> video hole rectangle in CSS px
      kiosk.onTime(fn)        -> extra per-frame hook: fn(t)
      kiosk.sigExtra          -> array of fn(t) -> string, added to the signature
+   Sections pipeline (see docs/pipelines.md):
+     kiosk.sections()               -> [{name, rect, groups, music, dynamic}] for every [data-section]
+     kiosk.sectionSignatures(n,[t]) -> signatures that only look at section n
+     kiosk.isolate(n)               -> show only section n (null = static base: hide dynamic sections)
    Each [data-carousel] element's direct children with class "slide" are the slides.
    For slide i the engine sets --p (0..1 visible) and --s (+1 incoming, -1 outgoing).
    ===================================================================== */
@@ -626,6 +636,7 @@
     return 'rgb('+out.join(',')+')';
   }
   function backgroundState(t){
+    if(CFG.static_bg) return {idx:0, p:1};      // sections pipeline: background is one static layer
     var step = (CFG.duration || 50) / BG_STOPS.length;
     var k = Math.floor(t / step);
     var idx = ((k % BG_STOPS.length) + BG_STOPS.length) % BG_STOPS.length;
@@ -669,11 +680,73 @@
       return parts.join('|');
     },
     signatures:function(ts){ return ts.map(function(t){return kiosk.signature(t);}); },
+    sections:function(){ return sectionEls().map(sectionInfo); },
+    sectionSignatures:function(name,ts){
+      var el = sectionEl(name), info = sectionInfo(el);
+      return ts.map(function(t){
+        var parts = info.groups.map(function(g){
+          var s = state(groups[g],t), moving = s.atEnd ? s.outT : s.inT;
+          return g+':'+s.i+':'+(moving?Math.round(s.local*1000):'h');
+        });
+        if(info.music){
+          var ms = musicState(t), ma = musicSlide(t);
+          parts.push('music:'+ms.i+':'+(ms.on?'1':'0')+':'+(ma.on?Math.round(ma.p*1000):'h'));
+        }
+        kiosk.sigExtra.forEach(function(fn){parts.push(String(fn(t)));});
+        return parts.join('|');
+      });
+    },
+    isolate:function(name){
+      [].forEach.call(document.querySelectorAll('.kiosk-hide'),function(e){e.classList.remove('kiosk-hide');});
+      if(name === null || name === undefined){
+        sectionEls().forEach(function(el){ if(sectionInfo(el).dynamic) el.classList.add('kiosk-hide'); });
+        return true;
+      }
+      var node = sectionEl(name), stage = document.getElementById('stage');
+      while(node && node !== stage && node.parentNode){
+        [].forEach.call(node.parentNode.children,function(sib){ if(sib !== node) sib.classList.add('kiosk-hide'); });
+        node = node.parentNode;
+      }
+      return true;
+    },
     slotRect:function(){
       var r = document.querySelector('[data-video-slot]').getBoundingClientRect();
       return {x:r.left,y:r.top,w:r.width,h:r.height};
     }
   };
+
+  /* ---------- Sections (layout-independent: the generator reads these at run time) ---------- */
+  function sectionEls(){ return [].slice.call(document.querySelectorAll('[data-section]')); }
+  function sectionEl(name){
+    var el = document.querySelector('[data-section="'+name+'"]');
+    if(!el) throw new Error('no [data-section="'+name+'"]');
+    return el;
+  }
+  function sectionInfo(el){
+    var names = {}, list = [];
+    if(el.hasAttribute('data-carousel')) names[el.getAttribute('data-carousel')] = 1;
+    [].forEach.call(el.querySelectorAll('[data-carousel]'),function(c){ names[c.getAttribute('data-carousel')] = 1; });
+    Object.keys(names).sort().forEach(function(n){ if(groups[n]) list.push(n); });
+    var hasMusic = el.id === 'music-title' || !!el.querySelector('#music-title');
+    var dynamic = list.some(function(n){ return groups[n].containers[0].slides.length > 1; }) ||
+                  (hasMusic && !!music.active && !!music.show_title);
+    var pad = (el.getAttribute('data-section-pad') || '0 0 0 0').split(/\s+/).map(Number);
+    var x, y, w, h;
+    if(el.hasAttribute('data-section-band')){
+      /* offsetTop ignores transforms, so a sliding element is measured at its resting row. */
+      var top = 0, n = el;
+      while(n && n.id !== 'stage'){ top += n.offsetTop; n = n.offsetParent; }
+      x = 0; w = 1920; y = top; h = el.offsetHeight;
+    } else {
+      var r = el.getBoundingClientRect(); x = r.left; y = r.top; w = r.width; h = r.height;
+    }
+    y -= pad[0] || 0; h += (pad[0] || 0) + (pad[2] || 0);
+    x -= pad[3] || 0; w += (pad[1] || 0) + (pad[3] || 0);
+    var x0 = Math.max(0, x), y0 = Math.max(0, y);
+    var x1 = Math.min(1920, x + w), y1 = Math.min(1080, y + h);
+    return {name: el.getAttribute('data-section'), groups: list, music: hasMusic, dynamic: dynamic,
+            rect: {x: x0, y: y0, w: x1 - x0, h: y1 - y0}};
+  }
 
   /* Preview only: crossfade the live media nodes at end-of-dwell boundaries.
      Render mode uses ffmpeg's xfade graph instead. */
